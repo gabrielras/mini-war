@@ -1,0 +1,202 @@
+-- Carrega GeoJSON, monta as 5 regioes selecionaveis, computa adjacencia,
+-- e expoe pick_cluster + render polygons.
+
+local json = require("lib.json")
+local geom = require("src.utils.geom")
+local mathu = require("src.utils.math")
+
+local M = {}
+
+M.W, M.H = 1000, 1000
+M.MAP_W, M.MAP_H = 960, 920          -- area expandida (sem mais barra lateral)
+M.MAP_X = 20
+M.MAP_Y = (M.H - M.MAP_H) / 2
+
+local MIN_AREA = 0.5
+local ADJ_THRESHOLD = 0.05
+local OUTLIER_RATIO = 5
+local PICK_ATTEMPTS = 50
+
+M.REGIONS = { "Europe", "USA", "Brazil", "South America", "Africa" }
+
+-- mapeamento UF -> macrorregiao (DF excluido)
+local BR_STATE_TO_REGION = {
+    Acre="Norte", Amazonas="Norte", ["Amapá"]="Norte", ["Pará"]="Norte",
+    ["Rondônia"]="Norte", Roraima="Norte", Tocantins="Norte",
+    Alagoas="Nordeste", Bahia="Nordeste", ["Ceará"]="Nordeste",
+    ["Maranhão"]="Nordeste", ["Paraíba"]="Nordeste", Pernambuco="Nordeste",
+    ["Piauí"]="Nordeste", ["Rio Grande do Norte"]="Nordeste", Sergipe="Nordeste",
+    ["Goiás"]="Centro-Oeste", ["Mato Grosso"]="Centro-Oeste",
+    ["Mato Grosso do Sul"]="Centro-Oeste",
+    ["Espírito Santo"]="Sudeste", ["Minas Gerais"]="Sudeste",
+    ["Rio de Janeiro"]="Sudeste", ["São Paulo"]="Sudeste",
+    ["Paraná"]="Sul", ["Rio Grande do Sul"]="Sul", ["Santa Catarina"]="Sul",
+}
+
+local features_by_region = {}
+
+local function add_to_region(region, feature, name, owner_id)
+    local polys = geom.extract_polygons(feature)
+    if #polys == 0 then return end
+    local area = 0
+    for _, p in ipairs(polys) do area = area + geom.poly_area(p) end
+    if area < MIN_AREA then return end
+    local minx, miny, maxx, maxy = geom.bbox_of(polys)
+    features_by_region[region] = features_by_region[region] or {}
+    table.insert(features_by_region[region], {
+        feat = feature,
+        name = name,
+        owner_id = owner_id,
+        polys = polys,
+        area = area,
+        bbox = { minx = minx, miny = miny, maxx = maxx, maxy = maxy },
+        neighbors = {},
+    })
+end
+
+function M.load_data()
+    local t0 = love.timer.getTime()
+    local countries = json.decode(love.filesystem.read("data/countries.geojson"))
+    local states    = json.decode(love.filesystem.read("data/states.geojson"))
+
+    for _, f in ipairs(countries.features) do
+        local p = f.properties
+        local cont = p.CONTINENT
+        local name = p.NAME or p.ADMIN
+        if cont == "Europe" then
+            add_to_region("Europe", f, name, name)
+        elseif cont == "Africa" then
+            add_to_region("Africa", f, name, name)
+        elseif cont == "South America" and p.ADMIN ~= "Brazil" then
+            add_to_region("South America", f, name, name)
+        end
+    end
+
+    for _, f in ipairs(states.features) do
+        local p = f.properties
+        local admin = p.admin
+        local name = p.name
+        if admin == "United States of America" then
+            add_to_region("USA", f, name, name)
+        elseif admin == "Brazil" and name ~= "Distrito Federal" then
+            add_to_region("Brazil", f, name, name)
+            local macro = BR_STATE_TO_REGION[name]
+            if macro then
+                add_to_region("South America", f, name, macro)
+            end
+        end
+    end
+
+    -- adjacencia por regiao
+    for _, list in pairs(features_by_region) do
+        for i = 1, #list do
+            for j = i + 1, #list do
+                if geom.bbox_overlap(list[i].bbox, list[j].bbox, ADJ_THRESHOLD) then
+                    if geom.are_adjacent(list[i].polys, list[j].polys, ADJ_THRESHOLD) then
+                        list[i].neighbors[j] = true
+                        list[j].neighbors[i] = true
+                    end
+                end
+            end
+        end
+    end
+
+    print(string.format("[map.load] %.0fms", (love.timer.getTime() - t0) * 1000))
+end
+
+------------------------------------------------------------
+-- BFS + cluster compactness
+------------------------------------------------------------
+local function bfs_from(list, seed_i, target)
+    local visited = { [seed_i] = true }
+    local order = { seed_i }
+    local frontier = { seed_i }
+    while #order < target and #frontier > 0 do
+        local idx = math.random(#frontier)
+        local current = frontier[idx]
+        table.remove(frontier, idx)
+        local nbrs = {}
+        for n_idx in pairs(list[current].neighbors) do
+            if not visited[n_idx] then nbrs[#nbrs + 1] = n_idx end
+        end
+        mathu.shuffle(nbrs)
+        for _, n_idx in ipairs(nbrs) do
+            if #order >= target then break end
+            visited[n_idx] = true
+            table.insert(order, n_idx)
+            table.insert(frontier, n_idx)
+        end
+    end
+    return order
+end
+
+local function cluster_radius(list, order)
+    local cx, cy = 0, 0
+    for _, idx in ipairs(order) do
+        local b = list[idx].bbox
+        cx = cx + (b.minx + b.maxx) / 2
+        cy = cy + (b.miny + b.maxy) / 2
+    end
+    cx, cy = cx / #order, cy / #order
+    local max_d2 = 0
+    for _, idx in ipairs(order) do
+        local b = list[idx].bbox
+        local mx = (b.minx + b.maxx) / 2 - cx
+        local my = (b.miny + b.maxy) / 2 - cy
+        local d2 = mx * mx + my * my
+        if d2 > max_d2 then max_d2 = d2 end
+    end
+    return math.sqrt(max_d2)
+end
+
+local function has_size_outlier(list, order, ratio)
+    local sum = 0
+    for _, idx in ipairs(order) do sum = sum + list[idx].area end
+    local avg = sum / #order
+    for _, idx in ipairs(order) do
+        if list[idx].area > avg * ratio then return true end
+    end
+    return false
+end
+
+function M.pick_cluster(region, target)
+    local list = features_by_region[region] or {}
+    if #list == 0 then return nil end
+    local goal = math.min(target, #list)
+    local best, best_radius = nil, math.huge
+    for _ = 1, PICK_ATTEMPTS do
+        local seed_i = math.random(#list)
+        local order = bfs_from(list, seed_i, goal)
+        if #order == goal and not has_size_outlier(list, order, OUTLIER_RATIO) then
+            local r = cluster_radius(list, order)
+            if r < best_radius then best_radius = r; best = order end
+        end
+    end
+    if not best then return nil end
+    local items = {}
+    for _, i in ipairs(best) do items[#items + 1] = list[i] end
+    return items
+end
+
+------------------------------------------------------------
+-- Projecao lon/lat -> screen, dado bbox global
+------------------------------------------------------------
+function M.build_projector(items)
+    local all_polys = {}
+    for _, it in ipairs(items) do
+        for _, p in ipairs(it.polys) do all_polys[#all_polys + 1] = p end
+    end
+    local minx, miny, maxx, maxy = geom.bbox_of(all_polys)
+    local span_x = maxx - minx
+    local span_y = maxy - miny
+    local scale = math.min(M.MAP_W / span_x, M.MAP_H / span_y)
+    local proj_w = span_x * scale
+    local proj_h = span_y * scale
+    local off_x = M.MAP_X + (M.MAP_W - proj_w) / 2
+    local off_y = M.MAP_Y + (M.MAP_H - proj_h) / 2
+    return function(lon, lat)
+        return off_x + (lon - minx) * scale, off_y + (maxy - lat) * scale
+    end
+end
+
+return M
