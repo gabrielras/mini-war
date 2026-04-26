@@ -9,6 +9,7 @@ local indicator  = require("src.indicator")
 local colors     = require("src.colors")
 local dying      = require("src.dying")
 local audio      = require("src.managers.audio")
+local speech     = require("src.speech")
 
 local W, H = 1000, 1000
 local COLOR_BG     = { 0xe7 / 255, 0xe7 / 255, 0xe7 / 255 }
@@ -78,6 +79,7 @@ end
 function love.update(dt)
     world:update(dt)
     ai.update(world, dt)
+    speech.update(dt)
 end
 
 function love.draw()
@@ -88,6 +90,7 @@ function love.draw()
     draw_meeples()
     draw_batches()
     dying.draw()
+    speech.draw()
 
     for _, c in ipairs(world.countries) do
         indicator.draw(c, world.time)

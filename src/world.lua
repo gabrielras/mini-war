@@ -11,6 +11,7 @@ local combat  = require("src.combat")
 local dying   = require("src.dying")
 local colors  = require("src.colors")
 local audio   = require("src.managers.audio")
+local speech  = require("src.speech")
 
 local World = {}
 World.__index = World
@@ -185,6 +186,7 @@ function World:new_match(region)
     self.state = "playing"
     self.time = 0
     dying.reset()
+    speech.reset()
 
     print(string.format("[match] region=%s paises=%d ias=%d seed=%d",
         self.region, self.num_paises, self.num_ais, self.seed))
@@ -270,8 +272,25 @@ function World:update(dt)
         elseif c.owner ~= "neutral" then enemy_count = enemy_count + 1 end
     end
     if player_count == 0 then
+        if self.state ~= "defeat" then
+            -- pega meeple de qualquer pais inimigo pra falar
+            for _, c in ipairs(self.countries) do
+                if c.owner ~= "player" and c.owner ~= "neutral" then
+                    speech.try_say("defeat", c.pool.meeples[1])
+                    break
+                end
+            end
+        end
         self.state = "defeat"
     elseif enemy_count == 0 and player_count > 0 then
+        if self.state ~= "victory" then
+            for _, c in ipairs(self.countries) do
+                if c.owner == "player" then
+                    speech.try_say("victory", c.pool.meeples[1])
+                    break
+                end
+            end
+        end
         self.state = "victory"
     end
 end
