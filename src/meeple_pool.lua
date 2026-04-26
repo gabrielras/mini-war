@@ -1,8 +1,8 @@
 -- Pool de meeples espalhados dentro de um pais.
--- Add: clona um meeple existente aleatorio (reproducao por divisao). Se nao tem
--- ninguem, spawn em posicao random dentro do poligono.
--- Update: cada meeple alterna entre wandering (anda devagar pra ponto aleatorio
--- dentro do pais) e idle (parado).
+-- Producao usa `start_birth`: enfileira evento de "nascimento" com pai vibrando
+-- por 0.6s, depois o filho aparece ao lado (~18px) com facing invertido — fiel
+-- ao exemplo/meeple variante "multiplicando".
+-- Inicializacao bulk e chegada de batch usam add/add_at sem animacao.
 
 local mathu = require("src.utils.math")
 local meeple = require("src.meeple")
@@ -10,14 +10,19 @@ local meeple = require("src.meeple")
 local Pool = {}
 Pool.__index = Pool
 
-local WANDER_SPEED = 8                  -- px/s, bem devagar
-local IDLE_MIN, IDLE_MAX = 1.0, 3.0     -- segundos parado
-local WALK_MIN, WALK_MAX = 1.5, 3.5     -- segundos em wander max
+local WANDER_SPEED = 8
+local IDLE_MIN, IDLE_MAX = 1.0, 3.0
+local WALK_MIN, WALK_MAX = 1.5, 3.5
+
+local BIRTH_VIBRATE_TIME = 0.6
+local BIRTH_OFFSET_PX    = 18
 
 function Pool.new(country)
     local self = setmetatable({}, Pool)
     self.country = country
     self.meeples = {}
+    self.births  = {}        -- { { parent = m, t, dx, facing } }
+    self._global_t = 0
     return self
 end
 
@@ -37,6 +42,13 @@ function Pool.random_pos_in_country(country)
 end
 local random_pos_in_country = Pool.random_pos_in_country
 
+local function point_inside(country, x, y)
+    for _, poly in ipairs(country.polys_screen) do
+        if mathu.point_in_polygon(x, y, poly) then return true end
+    end
+    return false
+end
+
 local function new_meeple_at(x, y, facing)
     return {
         x = x, y = y,
@@ -45,36 +57,47 @@ local function new_meeple_at(x, y, facing)
         facing = facing or (math.random() < 0.5 and -1 or 1),
         idle_phase = math.random() * math.pi * 2,
         wander_state = "idle",
-        wander_t = 0.5 + math.random(),         -- comeca cedo no primeiro tick
+        wander_t = 0.5 + math.random(),
         target_x = x, target_y = y,
     }
 end
 
--- ADD: se for o primeiro batch grande (pool vazio + n>1), todos spawn random
--- (caso de inicializacao do pais). Senao clona um meeple existente aleatorio
--- (caso de reproducao por divisao).
+-- ADD bulk: usado em init (Country.new -> sync inicial). Sem animacao.
 function Pool:add(n)
-    local was_empty_and_bulk = (#self.meeples == 0 and n > 1)
     for _ = 1, n do
-        if was_empty_and_bulk or #self.meeples == 0 then
-            local x, y = random_pos_in_country(self.country)
-            table.insert(self.meeples, new_meeple_at(x, y))
-        else
-            local source = self.meeples[math.random(#self.meeples)]
-            table.insert(self.meeples, new_meeple_at(source.x, source.y, source.facing))
-        end
+        local x, y = random_pos_in_country(self.country)
+        table.insert(self.meeples, new_meeple_at(x, y))
     end
 end
 
--- ADD_AT: adiciona meeples em posicoes especificas (usado por combat ao receber batch)
+-- ADD_AT: usado pelo combate (chegada de batch). Sem animacao.
 function Pool:add_at(positions)
     for _, pos in ipairs(positions) do
         table.insert(self.meeples, new_meeple_at(pos.x, pos.y))
     end
 end
 
+-- START_BIRTH: usado pela producao. Pai vibra, depois filho nasce ao lado.
+-- Se o pool estiver vazio, faz fallback pra spawn imediato no centroide.
+function Pool:start_birth()
+    if #self.meeples == 0 then
+        local x, y = random_pos_in_country(self.country)
+        table.insert(self.meeples, new_meeple_at(x, y))
+        return
+    end
+    local parent = self.meeples[math.random(#self.meeples)]
+    local dir = (math.random() < 0.5) and -1 or 1
+    table.insert(self.births, {
+        parent = parent,
+        t = 0,
+        dx = dir * BIRTH_OFFSET_PX,
+        facing = -(parent.facing or 1),
+    })
+end
+
 function Pool:clear()
     self.meeples = {}
+    self.births = {}
 end
 
 function Pool:remove(n)
@@ -84,6 +107,8 @@ function Pool:remove(n)
     end
 end
 
+-- SYNC: usado por set_owner / apply_send / casos que precisam ajustar contagem
+-- diretamente (sem animacao). Aqui add() e bulk-spawn random.
 function Pool:sync(target_count)
     local cur = #self.meeples
     if target_count > cur then
@@ -93,7 +118,6 @@ function Pool:sync(target_count)
     end
 end
 
--- escolhe novo destino dentro do pais e seta meeple pra wander ate la
 local function start_wander(self, m)
     local nx, ny = random_pos_in_country(self.country)
     m.target_x = nx
@@ -110,13 +134,44 @@ local function start_idle(m)
     m.wander_t = IDLE_MIN + math.random() * (IDLE_MAX - IDLE_MIN)
 end
 
+local function meeple_in_pool(self, m)
+    for _, mm in ipairs(self.meeples) do
+        if mm == m then return true end
+    end
+    return false
+end
+
 function Pool:update(dt)
+    self._global_t = self._global_t + dt
+
+    -- processa births
+    local i = 1
+    while i <= #self.births do
+        local b = self.births[i]
+        b.t = b.t + dt
+        if not meeple_in_pool(self, b.parent) then
+            table.remove(self.births, i)
+        elseif b.t >= BIRTH_VIBRATE_TIME then
+            -- so concretiza se ainda ha "espaco" no cap; senao apenas descarta
+            if self.country.troops < self.country.cap then
+                local nx = b.parent.x + b.dx
+                local ny = b.parent.y
+                if not point_inside(self.country, nx, ny) then
+                    nx, ny = random_pos_in_country(self.country)
+                end
+                table.insert(self.meeples, new_meeple_at(nx, ny, b.facing))
+                self.country.troops = self.country.troops + 1
+            end
+            table.remove(self.births, i)
+        else
+            i = i + 1
+        end
+    end
+
     for _, m in ipairs(self.meeples) do
         m.idle_phase = m.idle_phase + dt
-
         m.wander_t = m.wander_t - dt
         if m.wander_state == "moving" then
-            -- mover em direcao ao target
             local dx = m.target_x - m.x
             local dy = m.target_y - m.y
             local d = math.sqrt(dx * dx + dy * dy)
@@ -129,7 +184,6 @@ function Pool:update(dt)
                 m.anim_t = (m.anim_t or 0) + dt
             end
         else
-            -- idle: aguardar ate timer chegar a 0, ai inicia novo wander
             if m.wander_t <= 0 then
                 start_wander(self, m)
             end
@@ -138,12 +192,29 @@ function Pool:update(dt)
 end
 
 function Pool:draw(body_color)
+    -- shake horizontal por meeple-pai de birth ativo
+    local shake_by = nil
+    if #self.births > 0 then
+        shake_by = {}
+        for _, b in ipairs(self.births) do
+            local p = b.t / BIRTH_VIBRATE_TIME
+            local intensity = p * 4
+            local sh = math.sin(self._global_t * 60) * intensity
+            shake_by[b.parent] = (shake_by[b.parent] or 0) + sh
+        end
+    end
+
     table.sort(self.meeples, function(a, b) return a.y < b.y end)
     for _, m in ipairs(self.meeples) do
         local oy = math.sin(m.idle_phase * 1.5) * 0.6
+        local original_x = m.x
         local original_y = m.y
+        if shake_by and shake_by[m] then
+            m.x = original_x + shake_by[m]
+        end
         m.y = original_y + oy
         meeple.draw(m, body_color)
+        m.x = original_x
         m.y = original_y
     end
 end

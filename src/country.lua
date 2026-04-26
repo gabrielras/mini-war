@@ -54,18 +54,19 @@ function Country:update(dt)
     if self.cooldown > 0 then self.cooldown = math.max(0, self.cooldown - dt) end
     if self.flash_t > 0 then self.flash_t = math.max(0, self.flash_t - dt) end
 
-    -- producao
+    -- producao: enfileira birth (com vibrate). Troops sobe quando birth completa.
+    -- Cap considera troops + births pendentes pra nao acumular animacoes infinitas.
     if self.produce_rate > 0 then
         self._produce_acc = self._produce_acc + self.produce_rate * dt
         while self._produce_acc >= 1 do
-            if self.troops < self.cap then
-                self.troops = self.troops + 1
+            local total = self.troops + #self.pool.births
+            if total < self.cap then
+                self.pool:start_birth()
             end
             self._produce_acc = self._produce_acc - 1
         end
     end
 
-    self.pool:sync(self.troops)
     self.pool:update(dt)
 end
 

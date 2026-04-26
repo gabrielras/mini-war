@@ -5,6 +5,7 @@
 local dying  = require("src.dying")
 local colors = require("src.colors")
 local audio  = require("src.managers.audio")
+local speech = require("src.speech")
 
 local M = {}
 
@@ -54,20 +55,36 @@ function M.resolve(batch, target)
         end
         if incoming > target.troops then
             -- conquista
+            local was_player_target = (target.owner == "player")
             local defenders_dead = target.troops
             spawn_deaths_at_defender_positions(target, defenders_dead)
+            -- 1:1: atacantes que cairam em combate (mesmo numero dos defensores mortos)
+            spawn_deaths_at_attacker_positions(batch, defenders_dead)
             local survivors = incoming - defenders_dead
             target:set_owner(batch.owner)
             target.pool:clear()
             local capped = math.min(survivors, target.cap)
-            local positions = batch_end_positions(batch, capped)
+            -- pega as ULTIMAS posicoes do batch (os sobreviventes — primeiros morreram)
+            local positions = {}
+            local n = #batch.meeples
+            for i = math.max(1, n - capped + 1), n do
+                local m = batch.meeples[i]
+                positions[#positions + 1] = { x = m.ex, y = m.ey }
+            end
             target.pool:add_at(positions)
             target.troops = capped
+            -- speech: depende de quem atacou e quem foi atacado
+            local m = target.pool.meeples[1]
+            if batch.owner == "player" then
+                speech.try_say("player_conquer", m)
+            elseif was_player_target then
+                speech.try_say("ai_conquer_player", m)
+            end
         elseif incoming == target.troops then
-            -- empate
+            -- empate: todos morrem, territorio fica NEUTRO
             spawn_deaths_at_defender_positions(target, target.troops)
             spawn_deaths_at_attacker_positions(batch, incoming)
-            target:set_owner(batch.owner)
+            target:set_owner("neutral")
             target.pool:clear()
             target.troops = 0
         else
@@ -76,6 +93,10 @@ function M.resolve(batch, target)
             spawn_deaths_at_attacker_positions(batch, incoming)
             target.troops = target.troops - incoming
             target.pool:sync(target.troops)
+            -- player perdeu tropas (sendo atacante) → speech
+            if batch.owner == "player" then
+                speech.try_say("player_lost_troops", target.pool.meeples[1])
+            end
         end
     end
 end
