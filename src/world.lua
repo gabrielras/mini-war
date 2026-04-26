@@ -10,6 +10,7 @@ local Batch   = require("src.troop_batch")
 local combat  = require("src.combat")
 local dying   = require("src.dying")
 local colors  = require("src.colors")
+local audio   = require("src.managers.audio")
 
 local World = {}
 World.__index = World
@@ -214,6 +215,10 @@ local function resolve_collisions(batches)
                             dying.spawn(mb.x or mb.sx, mb.y or mb.sy, color_b)
                             table.remove(B.meeples, nj)
                             table.remove(A.meeples, mi)
+                            -- som SO se envolver player vs inimigo
+                            if (A.owner == "player") ~= (B.owner == "player") then
+                                audio.play("bubbles")
+                            end
                             hit = true
                             break
                         end
@@ -267,16 +272,7 @@ function World:update(dt)
     if player_count == 0 then
         self.state = "defeat"
     elseif enemy_count == 0 and player_count > 0 then
-        -- so vence quando nao tem mais inimigos E (idealmente) controla todos
-        local total_non_neutral = player_count + enemy_count
-        local total = #self.countries
-        if total_non_neutral == total then
-            self.state = "victory"
-        elseif enemy_count == 0 then
-            -- todos os inimigos eliminados, mesmo com neutros sobrando
-            -- consideramos vitoria (versao simplificada)
-            self.state = "victory"
-        end
+        self.state = "victory"
     end
 end
 

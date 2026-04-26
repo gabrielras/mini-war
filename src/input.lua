@@ -1,30 +1,20 @@
--- Drag-and-drop com multi-select.
--- Press em pais seu (>1 tropa) -> origin. Arrastar passando por outros seus -> add origins.
--- Solta em alvo -> dispara batch de cada origin (que tem troops>1) ate o alvo.
+-- Drag-and-drop simples (1 origem, 1 alvo) estilo State.io.
+-- Seta com ponta triangular em azul saturado (distinta do territorio do player).
 
 local M = {}
 
 M.state = "idle"           -- "idle" | "dragging"
-M.origins = {}             -- lista de Country
+M.origin = nil             -- 1 country (sem multi-select)
 M.cursor = { x = 0, y = 0 }
 
-local function contains(list, item)
-    for _, x in ipairs(list) do if x == item then return true end end
-    return false
-end
-
 local function clear_selection()
-    for _, c in ipairs(M.origins) do c.selected = false end
-    M.origins = {}
+    if M.origin then M.origin.selected = false end
+    M.origin = nil
     M.state = "idle"
 end
 
 function M.mousepressed(world, mx, my, button)
-    if button == 2 then
-        -- cancela
-        clear_selection()
-        return
-    end
+    if button == 2 then clear_selection(); return end
     if button ~= 1 then return end
     if world.state ~= "playing" then return end
 
@@ -33,31 +23,21 @@ function M.mousepressed(world, mx, my, button)
         clear_selection()
         M.state = "dragging"
         c.selected = true
-        table.insert(M.origins, c)
+        M.origin = c
         M.cursor.x, M.cursor.y = mx, my
     end
 end
 
-function M.mousemoved(world, mx, my)
+function M.mousemoved(_, mx, my)
     if M.state ~= "dragging" then return end
     M.cursor.x, M.cursor.y = mx, my
-    local c = world:country_at(mx, my)
-    if c and c.owner == "player" and c:can_attack() and not contains(M.origins, c) then
-        c.selected = true
-        table.insert(M.origins, c)
-    end
 end
 
 function M.mousereleased(world, mx, my, button)
     if button ~= 1 or M.state ~= "dragging" then return end
     local target = world:country_at(mx, my)
-    if target then
-        -- nao pode atacar a si mesmo (se for o unico origin)
-        for _, origin in ipairs(M.origins) do
-            if origin ~= target and origin:can_attack() then
-                world:spawn_batch(origin, target)
-            end
-        end
+    if target and target ~= M.origin and M.origin:can_attack() then
+        world:spawn_batch(M.origin, target)
     end
     clear_selection()
 end
@@ -67,14 +47,38 @@ function M.keypressed(key)
 end
 
 function M.draw_drag()
-    if M.state ~= "dragging" then return end
-    love.graphics.setColor(1, 1, 1, 0.85)
-    love.graphics.setLineWidth(3)
+    if M.state ~= "dragging" or not M.origin then return end
+
+    local ox = M.origin.centroid.x
+    local oy = M.origin.centroid.y
+    local cx = M.cursor.x
+    local cy = M.cursor.y
+    local dx = cx - ox
+    local dy = cy - oy
+    local len = math.sqrt(dx * dx + dy * dy)
+    if len < 4 then return end
+    local ux, uy = dx / len, dy / len
+    local px, py = -uy, ux         -- perpendicular
+
+    -- ponta triangular
+    local TIP_LEN = 14
+    local TIP_HALF = 7
+    local stub_x = cx - ux * TIP_LEN
+    local stub_y = cy - uy * TIP_LEN
+
+    local color = { 0.10, 0.35, 0.85 }    -- azul mais saturado/escuro pra contrastar com o territorio
+
+    -- linha (do origem ate a base do triangulo)
     love.graphics.setLineStyle("smooth")
-    for _, origin in ipairs(M.origins) do
-        love.graphics.line(origin.centroid.x, origin.centroid.y - 20,
-                           M.cursor.x, M.cursor.y)
-    end
+    love.graphics.setLineWidth(3)
+    love.graphics.setColor(color[1], color[2], color[3], 0.95)
+    love.graphics.line(ox, oy, stub_x, stub_y)
+
+    -- triangulo na ponta
+    love.graphics.polygon("fill",
+        cx, cy,
+        stub_x + px * TIP_HALF, stub_y + py * TIP_HALF,
+        stub_x - px * TIP_HALF, stub_y - py * TIP_HALF)
 end
 
 return M

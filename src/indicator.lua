@@ -1,16 +1,15 @@
--- Indicador minimalista: quadrado pequeno branco semi-transparente sobre o centroide
--- com o numero de tropas. Cor NAO muda por owner — quem muda de cor e o territorio.
+-- Indicador minimalista: circulo branco semi-transparente sobre o centroide
+-- com o numero de tropas. Cor NAO muda por owner — quem muda e o territorio.
+
+local fontm = require("src.managers.font")
 
 local M = {}
 
-local RADIUS = 13                -- raio do circulo
+local RADIUS = 13
 local FONT_SIZE = 16
 local ALPHA = 0.72
-local FONT
 
-function M.init()
-    FONT = love.graphics.newFont("Jersey10-Regular.ttf", FONT_SIZE)
-end
+function M.init() end             -- nada a fazer; font manager carrega sob demanda
 
 function M.draw(country, time)
     local cx = country.centroid.x
@@ -32,9 +31,10 @@ function M.draw(country, time)
 
     -- numero centralizado
     love.graphics.setColor(0.10, 0.10, 0.13, 1)
-    love.graphics.setFont(FONT)
+    fontm.set(FONT_SIZE)
+    local font = fontm.get(FONT_SIZE)
     local txt = tostring(country.troops)
-    local tw = FONT:getWidth(txt)
+    local tw = font:getWidth(txt)
     love.graphics.print(txt, cx - tw / 2, cy - FONT_SIZE / 2)
 end
 

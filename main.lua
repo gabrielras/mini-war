@@ -8,6 +8,7 @@ local ui         = require("src.ui")
 local indicator  = require("src.indicator")
 local colors     = require("src.colors")
 local dying      = require("src.dying")
+local audio      = require("src.managers.audio")
 
 local W, H = 1000, 1000
 local COLOR_BG     = { 0xe7 / 255, 0xe7 / 255, 0xe7 / 255 }
@@ -65,6 +66,7 @@ end
 
 function love.load()
     love.graphics.setDefaultFilter("linear", "linear")
+    audio.load()
     indicator.init()
     ui.init()
     map.load_data()

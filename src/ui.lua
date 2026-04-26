@@ -1,12 +1,9 @@
 -- UI: HUD topo + tela de vitoria/derrota com 1 botao "Nova Partida".
+local fontm = require("src.managers.font")
+
 local M = {}
 
-local FONT_BIG, FONT_SMALL
-
-function M.init()
-    FONT_BIG = love.graphics.newFont("Jersey10-Regular.ttf", 64)
-    FONT_SMALL = love.graphics.newFont("Jersey10-Regular.ttf", 28)
-end
+function M.init() end
 
 local BTN_W, BTN_H = 240, 60
 local BTN_X = 500 - BTN_W / 2
@@ -17,7 +14,7 @@ local function point_in_rect(px, py, x, y, w, h)
 end
 
 function M.draw_hud(world)
-    love.graphics.setFont(FONT_SMALL)
+    fontm.set(28)
     love.graphics.setColor(0, 0, 0)
     local player_n, total_n = 0, #world.countries
     for _, c in ipairs(world.countries) do
@@ -33,7 +30,7 @@ function M.draw_endgame(world)
     love.graphics.setColor(0, 0, 0, 0.55)
     love.graphics.rectangle("fill", 0, 0, 1000, 1000)
 
-    love.graphics.setFont(FONT_BIG)
+    fontm.set(64)
     if world.state == "victory" then
         love.graphics.setColor(0.45, 0.85, 0.45)
         love.graphics.printf("VITORIA", 0, 380, 1000, "center")
@@ -48,7 +45,7 @@ function M.draw_endgame(world)
     love.graphics.setColor(0, 0, 0)
     love.graphics.setLineWidth(2)
     love.graphics.rectangle("line", BTN_X, BTN_Y, BTN_W, BTN_H, 6, 6)
-    love.graphics.setFont(FONT_SMALL)
+    fontm.set(28)
     love.graphics.printf("Nova Partida", BTN_X, BTN_Y + 14, BTN_W, "center")
 end
 

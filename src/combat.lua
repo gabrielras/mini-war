@@ -4,6 +4,7 @@
 
 local dying  = require("src.dying")
 local colors = require("src.colors")
+local audio  = require("src.managers.audio")
 
 local M = {}
 
@@ -47,7 +48,10 @@ function M.resolve(batch, target)
         target.pool:add_at(positions)
         target.troops = target.troops + incoming
     else
-        -- combate 1:1
+        -- combate envolvendo player toca bubbles
+        if batch.owner == "player" or target.owner == "player" then
+            audio.play("bubbles")
+        end
         if incoming > target.troops then
             -- conquista
             local defenders_dead = target.troops
@@ -60,14 +64,14 @@ function M.resolve(batch, target)
             target.pool:add_at(positions)
             target.troops = capped
         elseif incoming == target.troops then
-            -- empate: todos defensores E todos atacantes morrem; territorio vira do batch.owner com 0
+            -- empate
             spawn_deaths_at_defender_positions(target, target.troops)
             spawn_deaths_at_attacker_positions(batch, incoming)
             target:set_owner(batch.owner)
             target.pool:clear()
             target.troops = 0
         else
-            -- defesa parcial: todos atacantes morrem, defensores diminuem em incoming
+            -- defesa parcial
             spawn_deaths_at_defender_positions(target, incoming)
             spawn_deaths_at_attacker_positions(batch, incoming)
             target.troops = target.troops - incoming

@@ -54,7 +54,7 @@ function Country:update(dt)
     if self.cooldown > 0 then self.cooldown = math.max(0, self.cooldown - dt) end
     if self.flash_t > 0 then self.flash_t = math.max(0, self.flash_t - dt) end
 
-    -- producao (todos owners reproduzem; neutros tambem, so que devagar e ate cap menor)
+    -- producao
     if self.produce_rate > 0 then
         self._produce_acc = self._produce_acc + self.produce_rate * dt
         while self._produce_acc >= 1 do
