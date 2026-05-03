@@ -3,7 +3,7 @@
 
 local M = {}
 
-local FONT_PATH = "assets/fonts/jersey10.ttf"
+local FONT_PATH = "assets/fonts/Exo2-VariableFont_wght.ttf"
 local cache = {}
 
 function M.get(size)

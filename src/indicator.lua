@@ -1,41 +1,38 @@
--- Indicador minimalista: circulo branco semi-transparente sobre o centroide
--- com o numero de tropas. Cor NAO muda por owner — quem muda e o territorio.
-
+-- Disco branco no centroide do território com o número de tropas no centro.
 local fontm = require("src.managers.font")
 
 local M = {}
 
-local RADIUS = 13
-local FONT_SIZE = 16
-local ALPHA = 0.72
+local FONT_SIZE = 18
 
-function M.init() end             -- nada a fazer; font manager carrega sob demanda
+function M.init() end
 
 function M.draw(country, time)
     local cx = country.centroid.x
     local cy = country.centroid.y
+    local r  = country:disc_radius()
 
-    local r = RADIUS
-    local alpha = ALPHA
+    local scale = 1
     if country.selected then
-        r = RADIUS * (1 + 0.10 * math.sin(time * 6))
-        alpha = 0.95
+        scale = 1 + 0.08 * math.sin(time * 6)
     end
     if country.flash_t > 0 then
-        alpha = math.min(1, alpha + country.flash_t / 0.4 * 0.3)
+        scale = scale + country.flash_t / 0.4 * 0.12
     end
+    r = r * scale
 
-    -- circulo branco semi-transparente
-    love.graphics.setColor(1, 1, 1, alpha)
-    love.graphics.circle("fill", cx, cy, r, 48)
+    -- disco branco
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.circle("fill", cx, cy, r, 64)
 
-    -- numero centralizado
-    love.graphics.setColor(0.10, 0.10, 0.13, 1)
+    -- número de tropas centrado
     fontm.set(FONT_SIZE)
     local font = fontm.get(FONT_SIZE)
     local txt = tostring(country.troops)
     local tw = font:getWidth(txt)
-    love.graphics.print(txt, cx - tw / 2, cy - FONT_SIZE / 2)
+    local th = font:getHeight()
+    love.graphics.setColor(0.10, 0.10, 0.13, 1)
+    love.graphics.print(txt, cx - tw / 2, cy - th / 2)
 end
 
 return M

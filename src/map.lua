@@ -4,12 +4,13 @@
 local json = require("lib.json")
 local geom = require("src.utils.geom")
 local mathu = require("src.utils.math")
+local screen = require("src.screen")
 
 local M = {}
 
-M.W, M.H = 1000, 1000
-M.MAP_W, M.MAP_H = 960, 920          -- area expandida (sem mais barra lateral)
-M.MAP_X = 20
+M.W, M.H = screen.W, screen.H
+M.MAP_W, M.MAP_H = screen.MAP_W, screen.MAP_H
+M.MAP_X = (M.W - M.MAP_W) / 2
 M.MAP_Y = (M.H - M.MAP_H) / 2
 
 local MIN_AREA = 0.5
@@ -178,15 +179,39 @@ function M.pick_cluster(region, target)
     return items
 end
 
+-- Devolve todos os items da região que NÃO estão no conjunto `playable_items`.
+-- Usado para desenhar o resto do continente como cenário (países não jogáveis).
+function M.scenery_for(region, playable_items)
+    local list = features_by_region[region] or {}
+    local set = {}
+    for _, it in ipairs(playable_items or {}) do set[it] = true end
+    local out = {}
+    for _, it in ipairs(list) do
+        if not set[it] then out[#out + 1] = it end
+    end
+    return out
+end
+
 ------------------------------------------------------------
 -- Projecao lon/lat -> screen, dado bbox global
 ------------------------------------------------------------
 function M.build_projector(items)
-    local all_polys = {}
+    -- usa só o polígono principal (maior área) de cada item pra calcular o bbox.
+    -- ilhas remotas (Canárias, Açores, Svalbard...) ainda são projetadas, mas
+    -- caem fora da viewport e a Löve clipa — o mapa central usa toda a área.
+    local main_polys = {}
     for _, it in ipairs(items) do
-        for _, p in ipairs(it.polys) do all_polys[#all_polys + 1] = p end
+        local biggest, biggest_area = nil, -1
+        for _, p in ipairs(it.polys) do
+            local a = geom.poly_area(p)
+            if a > biggest_area then
+                biggest_area = a
+                biggest = p
+            end
+        end
+        if biggest then main_polys[#main_polys + 1] = biggest end
     end
-    local minx, miny, maxx, maxy = geom.bbox_of(all_polys)
+    local minx, miny, maxx, maxy = geom.bbox_of(main_polys)
     local span_x = maxx - minx
     local span_y = maxy - miny
     local scale = math.min(M.MAP_W / span_x, M.MAP_H / span_y)

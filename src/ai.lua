@@ -1,10 +1,7 @@
 -- IA simples por scoring + throttling. Cada IA decide independente.
-local M = {}
+local config = require("src.config")
 
-local TICK_MIN = 2.0
-local TICK_MAX = 4.0
-local GRACE_PERIOD = 5.0
-local SCORE_THRESHOLD = 30
+local M = {}
 
 local ai_state = {}    -- owner -> {next_tick}
 
@@ -14,27 +11,28 @@ end
 
 local function get_state(owner)
     if not ai_state[owner] then
-        ai_state[owner] = { next_tick = GRACE_PERIOD }
+        ai_state[owner] = { next_tick = config.ai.grace_period }
     end
     return ai_state[owner]
 end
 
 local function score_target(my_country, target, agressividade)
+    local cfg = config.ai
     -- target inimigo ou neutro; quanto menor target.troops, melhor
-    local s = (50 - target.troops) * 0.5
+    local s = (cfg.weakness_base - target.troops) * cfg.weakness_mult
 
     -- distancia (centroide)
     local dx = target.centroid.x - my_country.centroid.x
     local dy = target.centroid.y - my_country.centroid.y
     local d = math.sqrt(dx * dx + dy * dy)
-    s = s + math.max(0, (300 - d)) * 0.15
+    s = s + math.max(0, (cfg.distance_base - d)) * cfg.distance_mult
 
-    if target.owner == "neutral" then s = s + 25 end
+    if target.owner == "neutral" then s = s + cfg.neutral_bonus end
     if target.owner == "player" then s = s + agressividade end
 
     -- tem que conseguir vencer (atacante > defensor pra conquistar)
     if my_country.troops - 1 <= target.troops then
-        s = s - 40   -- desmotiva
+        s = s + cfg.unwinnable_penalty
     end
 
     return s
@@ -42,7 +40,9 @@ end
 
 function M.update(world, dt)
     if world.state ~= "playing" then return end
-    if world.time < GRACE_PERIOD then return end
+    if world.time < config.ai.grace_period then return end
+
+    local cfg = config.ai
 
     -- pra cada IA owner ativo, tick
     local ai_owners = {}
@@ -56,10 +56,10 @@ function M.update(world, dt)
         local s = get_state(owner)
         s.next_tick = s.next_tick - dt
         if s.next_tick <= 0 then
-            s.next_tick = TICK_MIN + math.random() * (TICK_MAX - TICK_MIN)
+            s.next_tick = cfg.tick_min + math.random() * (cfg.tick_max - cfg.tick_min)
 
             -- agressividade cresce levemente com o tempo
-            local agr = 15 + math.min(30, world.time / 30)
+            local agr = cfg.aggression_base + math.min(cfg.aggression_max, world.time * cfg.aggression_per_sec)
 
             -- pra cada pais dessa IA, encontrar melhor alvo
             local my_countries = {}
@@ -77,7 +77,7 @@ function M.update(world, dt)
                         if sc > best_score then best_score = sc; best = target end
                     end
                 end
-                if best and best_score > SCORE_THRESHOLD then
+                if best and best_score > cfg.score_threshold then
                     world:spawn_batch(my, best)
                 end
             end

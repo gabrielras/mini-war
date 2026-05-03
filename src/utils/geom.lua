@@ -86,4 +86,85 @@ function M.centroid_of_polys(polys)
     return sx / n, sy / n
 end
 
+function M.point_to_segment_distance(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    if len2 < 1e-12 then
+        local pdx, pdy = px - ax, py - ay
+        return math.sqrt(pdx * pdx + pdy * pdy)
+    end
+    local t = ((px - ax) * dx + (py - ay) * dy) / len2
+    if t < 0 then t = 0 elseif t > 1 then t = 1 end
+    local cx, cy = ax + t * dx, ay + t * dy
+    local dxc, dyc = px - cx, py - cy
+    return math.sqrt(dxc * dxc + dyc * dyc)
+end
+
+function M.min_distance_to_polys_edge(px, py, polys)
+    local best = math.huge
+    for _, poly in ipairs(polys) do
+        local n = #poly / 2
+        for i = 1, n do
+            local j = (i % n) + 1
+            local ax = poly[(i - 1) * 2 + 1]
+            local ay = poly[(i - 1) * 2 + 2]
+            local bx = poly[(j - 1) * 2 + 1]
+            local by = poly[(j - 1) * 2 + 2]
+            local d = M.point_to_segment_distance(px, py, ax, ay, bx, by)
+            if d < best then best = d end
+        end
+    end
+    return best
+end
+
+-- Acha o ponto interior aos polígonos com a maior distância à borda mais próxima
+-- (pole of inaccessibility / Chebyshev center). Devolve x, y, max_inscribed_radius.
+-- Faz uma varredura grosseira + refino local.
+function M.pole_of_inaccessibility(polys)
+    local mathu = require("src.utils.math")
+    local minx, miny, maxx, maxy = M.bbox_of(polys)
+    local w, h = maxx - minx, maxy - miny
+    if w <= 0 or h <= 0 then
+        return (minx + maxx) / 2, (miny + maxy) / 2, 0
+    end
+
+    local function point_inside_any(px, py)
+        for _, poly in ipairs(polys) do
+            if mathu.point_in_polygon(px, py, poly) then return true end
+        end
+        return false
+    end
+
+    local function sweep(x0, y0, x1, y1, step, best_x, best_y, best_d)
+        local y = y0
+        while y <= y1 do
+            local x = x0
+            while x <= x1 do
+                if point_inside_any(x, y) then
+                    local d = M.min_distance_to_polys_edge(x, y, polys)
+                    if d > best_d then
+                        best_d = d
+                        best_x, best_y = x, y
+                    end
+                end
+                x = x + step
+            end
+            y = y + step
+        end
+        return best_x, best_y, best_d
+    end
+
+    -- coarse pass
+    local step = math.max(1, math.min(w, h) / 30)
+    local cx, cy = (minx + maxx) / 2, (miny + maxy) / 2
+    local bx, by, bd = sweep(minx + step / 2, miny + step / 2, maxx, maxy, step, cx, cy, -1)
+    if bd < 0 then bd = 0 end
+
+    -- refine ao redor do melhor cell
+    local rstep = step / 4
+    bx, by, bd = sweep(bx - step, by - step, bx + step, by + step, rstep, bx, by, bd)
+
+    return bx, by, bd
+end
+
 return M

@@ -1,23 +1,43 @@
--- Paleta central. Territorio usa tom claro; meeple usa tom mais escuro pra contraste.
+-- Paleta central. Cor base por owner; shade(owner, troops) escurece em faixas.
 local M = {}
 
-M.territory = {
-    player  = { 0.55, 0.78, 1.00 },                 -- azul claro
-    enemy1  = { 1.00, 0.55, 0.55 },                 -- vermelho claro
-    enemy2  = { 0.55, 0.90, 0.55 },                 -- verde claro
-    enemy3  = { 1.00, 0.80, 0.40 },                 -- amarelo claro
-    neutral = { 0xb1/255, 0xb1/255, 0xb1/255 },     -- cinza
+M.base = {
+    player  = { 0.55, 0.78, 1.00 },                 -- azul
+    enemy1  = { 1.00, 0.55, 0.55 },                 -- vermelho
+    enemy2  = { 0.55, 0.90, 0.55 },                 -- verde
+    enemy3  = { 1.00, 0.80, 0.40 },                 -- amarelo
+    neutral = { 0.86, 0.86, 0.86 },                 -- cinza claro
 }
 
-M.meeple = {
-    player  = { 0.18, 0.42, 0.78 },                 -- azul escuro
-    enemy1  = { 0.78, 0.20, 0.20 },                 -- vermelho escuro
-    enemy2  = { 0.18, 0.55, 0.22 },                 -- verde escuro
-    enemy3  = { 0.85, 0.55, 0.10 },                 -- ocre escuro
-    neutral = { 0.45, 0.45, 0.45 },                 -- cinza escuro (pra dying)
-}
+-- Faixas: 1-10 / 11-25 / 26-50 / 50+
+-- Multiplicador aplicado sobre a cor base (cor escurece quanto mais tropas).
+local THRESHOLDS = { 10, 25, 50 }
+local SHADES     = { 1.00, 0.88, 0.72, 0.58 }
 
-function M.territory_of(owner) return M.territory[owner] or M.territory.neutral end
-function M.meeple_of(owner)    return M.meeple[owner]    or M.meeple.player  end
+local function shade_idx(troops)
+    for i, t in ipairs(THRESHOLDS) do
+        if troops <= t then return i end
+    end
+    return #SHADES
+end
+
+-- cor por owner (sem desconto)
+function M.of(owner)
+    return M.base[owner] or M.base.neutral
+end
+
+-- cor por owner aplicando faixa de troops
+function M.shade(owner, troops)
+    local c = M.of(owner)
+    local k = SHADES[shade_idx(troops or 0)]
+    return { c[1] * k, c[2] * k, c[3] * k }
+end
+
+-- cor "saturada" pra pelotões em trânsito (sempre tom mais carregado)
+function M.platoon(owner)
+    local c = M.of(owner)
+    local k = SHADES[#SHADES]
+    return { c[1] * k, c[2] * k, c[3] * k }
+end
 
 return M
