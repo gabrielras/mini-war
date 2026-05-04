@@ -5,7 +5,7 @@ local fontm = require("src.managers.font")
 
 local M = {}
 
-local FONT_SIZE = 16
+local FONT_SIZE = 12
 local GAP = 4
 local CANDIDATES = { "below", "above", "right", "left" }
 
@@ -47,8 +47,8 @@ end
 function M.init() end
 
 function M.draw_all(world, time)
-    fontm.set(FONT_SIZE)
-    local font = fontm.get(FONT_SIZE)
+    fontm.set_bold(FONT_SIZE)
+    local font = fontm.get_bold(FONT_SIZE)
     local th = font:getHeight()
 
     -- 1) calcula disco + métricas do texto pra cada tile
@@ -90,10 +90,12 @@ function M.draw_all(world, time)
         love.graphics.circle("fill", d.cx, d.cy, d.r, 64)
     end
 
-    -- 4) desenha textos
-    love.graphics.setColor(0.10, 0.10, 0.13, 1)
-    for i, lbl in ipairs(labels) do
-        love.graphics.print(discs[i].txt, lbl.x1, lbl.y1)
+    -- 4) desenha textos (oculta no menu)
+    if not world.menu_mode then
+        love.graphics.setColor(0.10, 0.10, 0.13, 1)
+        for i, lbl in ipairs(labels) do
+            love.graphics.print(discs[i].txt, lbl.x1, lbl.y1)
+        end
     end
 end
 

@@ -69,7 +69,7 @@ local function build_tile_data(item, project, id)
         polys_screen = polys_screen,
         bbox_screen = { minx = minx, miny = miny, maxx = maxx, maxy = maxy },
         centroid = { x = cx, y = cy },
-        disc_max_r = math.max(0, max_r - 1),    -- 1px de margem pra não tocar a borda
+        disc_max_r = math.max(0, max_r - 3),    -- 5px de padding pra não tocar a borda
         area = item.area,
         item = item,
     }
@@ -353,6 +353,34 @@ function World:update(dt)
             table.remove(self.batches, i)
         else
             i = i + 1
+        end
+    end
+
+    -- colisão entre unidades em trânsito de batches com owners diferentes:
+    -- quando se cruzam no caminho, ambas morrem (mesmo owner se ignora)
+    local collide_r = config.platoon.circle_radius * 2
+    local collide_r2 = collide_r * collide_r
+    for ai = 1, #self.batches do
+        local ba = self.batches[ai]
+        for bi2 = ai + 1, #self.batches do
+            local bb = self.batches[bi2]
+            if ba.owner ~= bb.owner then
+                for _, u1 in ipairs(ba.units) do
+                    if not u1.absorbed then
+                        for _, u2 in ipairs(bb.units) do
+                            if not u2.absorbed then
+                                local dx = u1.x - u2.x
+                                local dy = u1.y - u2.y
+                                if dx * dx + dy * dy <= collide_r2 then
+                                    u1.absorbed = true
+                                    u2.absorbed = true
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end
     end
 

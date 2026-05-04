@@ -1,7 +1,7 @@
 -- Tela inicial do jogo (Mini War). Card sidebar à esquerda (estilo briefing),
--- com mapa de fundo blurred. Botões Play (entra na partida) e Exit (sai do jogo).
+-- com mapa de fundo (América Latina). Botões Play (entra na partida) e Exit
+-- (sai do jogo).
 
-local blur         = require("src.render.blur")
 local world_render = require("src.render.world")
 local fontm        = require("src.managers.font")
 local screen       = require("src.screen")
@@ -16,22 +16,25 @@ local CARD_PAD = 24
 local CARD_RADIUS = 10
 local TITLE_FONT = 48
 local TITLE_H = 56
-local BTN_W = 90
-local BTN_H = 30
-local BTN_GAP = 8
-local BTN_COLOR = { 0xf9/255, 0xc9/255, 0x6c/255 }   -- #f9c96c
+local BTN_H = 52
+local BTN_GAP = 10
+local BTN_FONT = 18
+local BTN_RADIUS = 12
+local BTN_COLOR = { 0.18, 0.18, 0.20, 1 }   -- igual post_match
 
 local function card_layout()
     local pad = CARD_PAD
     local spacer = 24
     local card_h = pad + TITLE_H + spacer + BTN_H + BTN_GAP + BTN_H + pad
-    local btn_x = CARD_X + (CARD_W - BTN_W) / 2     -- centralizado horizontalmente
+    local btn_x = CARD_X + pad
+    local btn_w = CARD_W - pad * 2
     local play_y = CARD_Y + pad + TITLE_H + spacer
     return {
         h        = card_h,
+        title_x  = CARD_X + pad,
         title_y  = CARD_Y + pad,
-        play     = { x = btn_x, y = play_y, w = BTN_W, h = BTN_H },
-        exit     = { x = btn_x, y = play_y + BTN_H + BTN_GAP, w = BTN_W, h = BTN_H },
+        play     = { x = btn_x, y = play_y, w = btn_w, h = BTN_H },
+        exit     = { x = btn_x, y = play_y + BTN_H + BTN_GAP, w = btn_w, h = BTN_H },
     }
 end
 
@@ -41,12 +44,12 @@ end
 
 function M.enter()
     bg_world = World.new()
-    bg_world:prepare_next_match()
+    bg_world:prepare_next_match("América Latina")
+    bg_world.menu_mode = true
 end
 
 function M.draw()
     if bg_world then
-        -- blur.with_blur(function() world_render.draw(bg_world) end)
         world_render.draw(bg_world)
     end
 
@@ -57,15 +60,15 @@ function M.draw()
 
     fontm.set(TITLE_FONT)
     love.graphics.setColor(0.10, 0.10, 0.13, 1)
-    love.graphics.printf("Mini War", CARD_X, L.title_y, CARD_W, "center")
+    love.graphics.printf("mini war", CARD_X, L.title_y, CARD_W, "center")
 
-    -- Play e Exit: retangulares, pontas vivas, fundo #f9c96c, texto branco
-    fontm.set(18)
-    for _, b in ipairs({ { rect = L.play, label = "Play" }, { rect = L.exit, label = "Exit" } }) do
+    -- Play e Exit: estilo post_match (dark, rounded, texto branco em caixa-alta)
+    fontm.set(BTN_FONT)
+    for _, b in ipairs({ { rect = L.play, label = "PLAY" }, { rect = L.exit, label = "EXIT" } }) do
         love.graphics.setColor(BTN_COLOR)
-        love.graphics.rectangle("fill", b.rect.x, b.rect.y, b.rect.w, b.rect.h)
+        love.graphics.rectangle("fill", b.rect.x, b.rect.y, b.rect.w, b.rect.h, BTN_RADIUS, BTN_RADIUS, 16)
         love.graphics.setColor(1, 1, 1, 1)
-        love.graphics.printf(b.label, b.rect.x, b.rect.y + (b.rect.h - 18) / 2, b.rect.w, "center")
+        love.graphics.printf(b.label, b.rect.x, b.rect.y + (b.rect.h - BTN_FONT) / 2, b.rect.w, "center")
     end
 end
 
