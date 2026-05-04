@@ -9,7 +9,7 @@ M.base = {
     enemy4  = { 0.78, 0.55, 0.95 },                 -- roxo
     enemy5  = { 0.95, 0.55, 0.80 },                 -- rosa
     enemy6  = { 0.45, 0.85, 0.85 },                 -- ciano/teal
-    neutral = { 0.86, 0.86, 0.86 },                 -- cinza claro
+    neutral = { 0xc8/255, 0xc8/255, 0xc8/255 },      -- #c8c8c8
 }
 
 -- Faixas: 1-10 / 11-25 / 26-50 / 50+

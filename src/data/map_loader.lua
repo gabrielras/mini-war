@@ -34,10 +34,20 @@ local REGION_OPTIONS = {
     ["América Central"] = { adjacency_threshold = 2.0, outlier_ratio = 50 },
     ["América Latina"]  = { adjacency_threshold = 0.05, outlier_ratio = 50 },
     ["Ásia Pacífico"]   = { fully_connected = true,  outlier_ratio = math.huge },
-    ["USA"]             = { tiles_max = 50 },
-    ["Brazil"]          = { tiles_max = 26 },
-    ["China"]           = { tiles_max = 33 },
-    ["Russia"]          = { tiles_max = 50 },
+    ["USA"]             = { tiles_max = 25 },
+    ["Brazil"]          = { tiles_max = 25 },
+    ["China"]           = { tiles_max = 25 },
+    ["Russia"]          = { tiles_max = 25 },
+}
+
+-- País-pai pra regiões com granularidade-estado: o polígono do país inteiro
+-- deve ser pulado no world background pra não sobrepor os estados.
+local REGION_PARENT_COUNTRY = {
+    Brazil          = "Brazil",
+    USA             = "United States of America",
+    China           = "China",
+    Russia          = "Russia",
+    ["South America"] = "Brazil",   -- macrorregiões BR cobrem a área do país
 }
 
 function M.opts_for(region)
@@ -63,7 +73,6 @@ local AMERICA_LATINA_NAMES = {
     Mexico=true, Belize=true, Guatemala=true, Honduras=true,
     ["El Salvador"]=true, Nicaragua=true, ["Costa Rica"]=true, Panama=true,
     Colombia=true, Venezuela=true, Ecuador=true,
-    Peru=true, Bolivia=true,
 }
 
 local ASIA_PACIFIC_NAMES = {
@@ -88,6 +97,16 @@ local BR_STATE_TO_REGION = {
 }
 
 local features_by_region = {}
+
+-- catálogo flat de TODOS os países do mundo (granularidade país), usado pra
+-- desenhar o "fundo do mundo" — vizinhos que não fazem parte da região atual
+-- mas caem dentro da viewport projetada.
+M.all_world_features = {}
+
+-- catálogo de oceanos/mares/golfos/baías do Natural Earth (110m). Cada entrada:
+-- { name, featurecla ("ocean"|"sea"|"gulf"|"bay"), lon, lat, scalerank }.
+-- Usado por src/render/ocean.lua pra desenhar rótulos por cima do oceano.
+M.marine_features = {}
 
 local function add_to_region(region, feature, name, owner_id)
     local polys = geom.extract_polygons(feature)
@@ -117,6 +136,22 @@ function M.load_data()
     local t0 = love.timer.getTime()
     local countries = json.decode(love.filesystem.read("data/countries.geojson"))
     local states    = json.decode(love.filesystem.read("data/states.geojson"))
+    local marine    = json.decode(love.filesystem.read("data/marine.geojson"))
+
+    for _, f in ipairs(marine.features) do
+        local p = f.properties
+        local polys = geom.extract_polygons(f)
+        if #polys > 0 and p.name then
+            local cx, cy = geom.centroid_of_polys(polys)
+            M.marine_features[#M.marine_features + 1] = {
+                name       = p.name,
+                featurecla = p.featurecla or "sea",
+                scalerank  = p.scalerank or 99,
+                lon        = cx,
+                lat        = cy,
+            }
+        end
+    end
 
     for _, f in ipairs(countries.features) do
         local p = f.properties
@@ -137,6 +172,21 @@ function M.load_data()
         end
         if ASIA_PACIFIC_NAMES[name] then
             add_to_region("Ásia Pacífico", f, name, name)
+        end
+
+        -- catálogo do mundo (todos os países, independente de região)
+        local polys = geom.extract_polygons(f)
+        if #polys > 0 then
+            local area = 0
+            for _, pp in ipairs(polys) do area = area + geom.poly_area(pp) end
+            if area >= MIN_AREA then
+                local minx, miny, maxx, maxy = geom.bbox_of(polys)
+                M.all_world_features[#M.all_world_features + 1] = {
+                    name  = name,
+                    polys = polys,
+                    bbox  = { minx = minx, miny = miny, maxx = maxx, maxy = maxy },
+                }
+            end
         end
     end
 
@@ -261,6 +311,37 @@ function M.pick_cluster(region, target)
     local items = {}
     for _, i in ipairs(best) do items[#items + 1] = list[i] end
     return items
+end
+
+-- Devolve features do mundo (granularidade país) cujo bbox projetado intersecta
+-- a tela. Exclui qualquer feature já usada pela região atual (jogáveis ou
+-- cenário fino) e o país-pai de regiões estado (BR/USA/CN/RU).
+function M.world_background_for(region, project)
+    local exclude = {}
+    local region_list = features_by_region[region] or {}
+    for _, it in ipairs(region_list) do exclude[it.name] = true end
+    local parent = REGION_PARENT_COUNTRY[region]
+    if parent then exclude[parent] = true end
+
+    local vx, vy, vw, vh = 0, 0, M.W, M.H
+    local out = {}
+    for _, it in ipairs(M.all_world_features) do
+        if not exclude[it.name] then
+            local b = it.bbox
+            local x1, y1 = project(b.minx, b.miny)
+            local x2, y2 = project(b.maxx, b.miny)
+            local x3, y3 = project(b.minx, b.maxy)
+            local x4, y4 = project(b.maxx, b.maxy)
+            local minx = math.min(x1, x2, x3, x4)
+            local maxx = math.max(x1, x2, x3, x4)
+            local miny = math.min(y1, y2, y3, y4)
+            local maxy = math.max(y1, y2, y3, y4)
+            if maxx >= vx and minx <= vx + vw and maxy >= vy and miny <= vy + vh then
+                out[#out + 1] = it
+            end
+        end
+    end
+    return out
 end
 
 -- Devolve todos os items da região que NÃO estão no conjunto `playable_items`.

@@ -4,29 +4,18 @@
 local screen    = require("src.screen")
 local colors    = require("src.render.colors")
 local indicator = require("src.render.indicator")
+local ocean     = require("src.render.ocean")
 
 local M = {}
 
-local COLOR_BG          = { 0xd8/255, 0xee/255, 0xf7/255 }   -- #d8eef7 (oceano)
-local COLOR_GRID        = { 0.82, 0.82, 0.82, 0.55 }          -- cinza bem claro com alpha
+local COLOR_BG          = { 0xc9/255, 0xf6/255, 0xf7/255 }   -- #c9f6f7 (oceano)
 local COLOR_BORDER      = { 1, 1, 1 }
-local COLOR_DECOR       = { 0xfc/255, 0xf6/255, 0xea/255 }   -- #fcf6ea
+local COLOR_DECOR       = { 0xf2/255, 0xf2/255, 0xf2/255 }   -- #f2f2f2
 local COLOR_DECOR_BD    = { 1, 1, 1 }
-
-local GRID_SPACING = 64
 
 local function draw_bg()
     love.graphics.setColor(COLOR_BG)
     love.graphics.rectangle("fill", 0, 0, screen.W, screen.H)
-    love.graphics.setColor(COLOR_GRID)
-    love.graphics.setLineStyle("rough")
-    love.graphics.setLineWidth(1)
-    for x = 0, screen.W, GRID_SPACING do
-        love.graphics.line(x, 0, x, screen.H)
-    end
-    for y = 0, screen.H, GRID_SPACING do
-        love.graphics.line(0, y, screen.W, y)
-    end
 end
 
 local function fill_poly(poly)
@@ -50,7 +39,7 @@ local function draw_decor(world)
     end
 
     love.graphics.setLineStyle("smooth")
-    love.graphics.setLineWidth(1)
+    love.graphics.setLineWidth(2)
     love.graphics.setColor(COLOR_DECOR_BD)
     for _, s in ipairs(world.scenery) do
         for _, poly in ipairs(s.polys_screen) do
@@ -91,12 +80,11 @@ end
 
 function M.draw(world)
     draw_bg()
+    ocean.draw(world)
     draw_decor(world)
     draw_countries(world)
     draw_batches(world)
-    for _, c in ipairs(world.tiles) do
-        indicator.draw(c, world.time)
-    end
+    indicator.draw_all(world, world.time)
 end
 
 return M

@@ -46,10 +46,9 @@ end
 
 function M.draw()
     if bg_world then
-        blur.with_blur(function() world_render.draw(bg_world) end)
+        -- blur.with_blur(function() world_render.draw(bg_world) end)
+        world_render.draw(bg_world)
     end
-    love.graphics.setColor(0, 0, 0, 0.10)
-    love.graphics.rectangle("fill", 0, 0, screen.W, screen.H)
 
     local L = card_layout()
 

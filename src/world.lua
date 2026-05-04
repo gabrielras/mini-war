@@ -23,7 +23,7 @@ function World.new()
     self.batches = {}
     self.time = 0
     self.state = "playing"
-    self.region = "Europe"
+    self.region = nil
     self.seed = 0
     self.num_tiles = 0
     self.num_ais = 0
@@ -262,6 +262,7 @@ function World:_build_match(prev, items)
 
     -- projetor calculado sobre os items jogáveis (mantém o cluster visível na tela)
     local project = map.build_projector(items)
+    self.project = project
 
     -- jogáveis
     self.tiles = {}
@@ -283,8 +284,15 @@ function World:_build_match(prev, items)
         end
     end
 
-    -- scenery: resto do continente projetado pelo mesmo projetor
+    -- scenery: world background (granularidade país) + resto do continente
+    -- (granularidade fina). Ambos projetados pelo mesmo projetor — o cluster
+    -- jogável fica do mesmo tamanho, e os vizinhos preenchem a viewport.
     self.scenery = {}
+    local world_bg = map.world_background_for(self.region, project)
+    for _, it in ipairs(world_bg) do
+        local polys_screen = project_polys(it.polys, project)
+        self.scenery[#self.scenery + 1] = { polys_screen = polys_screen }
+    end
     local scenery_items = map.scenery_for(self.region, items)
     for _, it in ipairs(scenery_items) do
         local polys_screen = project_polys(it.polys, project)
