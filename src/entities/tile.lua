@@ -1,9 +1,9 @@
 -- Entidade país. Núcleo State.io: troops + disco branco no centro.
 local mathu  = require("src.utils.math")
-local config = require("src.config")
+local config = require("src.data.config")
 
-local Country = {}
-Country.__index = Country
+local Tile = {}
+Tile.__index = Tile
 
 local function key_for(owner)
     if owner == "player" or owner == "neutral" then return owner end
@@ -13,8 +13,8 @@ end
 local function cap_for(owner)     return config.cap[key_for(owner)]     or 50 end
 local function produce_for(owner) return config.produce[key_for(owner)] or 0  end
 
-function Country.new(opts)
-    local self = setmetatable({}, Country)
+function Tile.new(opts)
+    local self = setmetatable({}, Tile)
     self.id = opts.id
     self.name = opts.name
     self.polys_lonlat = opts.polys_lonlat
@@ -35,14 +35,14 @@ function Country.new(opts)
     return self
 end
 
-function Country:set_owner(new_owner)
+function Tile:set_owner(new_owner)
     self.owner = new_owner
     self.cap = cap_for(new_owner)
     self.produce_rate = produce_for(new_owner)
     if self.troops > self.cap then self.troops = self.cap end
 end
 
-function Country:update(dt)
+function Tile:update(dt)
     if self.cooldown > 0 then self.cooldown = math.max(0, self.cooldown - dt) end
     if self.flash_t > 0 then self.flash_t = math.max(0, self.flash_t - dt) end
 
@@ -57,33 +57,33 @@ function Country:update(dt)
     end
 end
 
-function Country:can_attack()
+function Tile:can_attack()
     return self.troops > config.combat.troops_left_on_send and self.cooldown <= 0
 end
 
 -- "deixa N, manda o resto" — N vem do config.
-function Country:outgoing_count()
+function Tile:outgoing_count()
     return math.max(0, self.troops - config.combat.troops_left_on_send)
 end
 
-function Country:apply_send(count)
+function Tile:apply_send(count)
     self.troops = self.troops - count
     self.cooldown = config.combat.attack_cooldown
 end
 
 -- Raio do disco branco do indicador, função do número de tropas.
 -- Capeado pelo maior círculo que cabe no polígono (disc_max_r).
-function Country:disc_radius()
+function Tile:disc_radius()
     local r = 18 + math.min(self.troops, 60) * 0.25
     if r > self.disc_max_r then return self.disc_max_r end
     return r
 end
 
-function Country:point_inside(x, y)
+function Tile:point_inside(x, y)
     for _, poly in ipairs(self.polys_screen) do
         if mathu.point_in_polygon(x, y, poly) then return true end
     end
     return false
 end
 
-return Country
+return Tile

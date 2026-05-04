@@ -18,7 +18,7 @@ function M.mousepressed(world, mx, my, button)
     if button ~= 1 then return end
     if world.state ~= "playing" then return end
 
-    local c = world:country_at(mx, my)
+    local c = world:tile_at(mx, my)
     if c and c.owner == "player" and c:can_attack() then
         clear_selection()
         M.state = "dragging"
@@ -35,7 +35,7 @@ end
 
 function M.mousereleased(world, mx, my, button)
     if button ~= 1 or M.state ~= "dragging" then return end
-    local target = world:country_at(mx, my)
+    local target = world:tile_at(mx, my)
     if target and target ~= M.origin and M.origin:can_attack() then
         world:spawn_batch(M.origin, target)
     end
@@ -44,6 +44,10 @@ end
 
 function M.keypressed(key)
     if key == "escape" then clear_selection() end
+end
+
+function M.reset()
+    clear_selection()
 end
 
 function M.draw_drag()

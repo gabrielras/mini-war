@@ -6,6 +6,9 @@ M.base = {
     enemy1  = { 1.00, 0.55, 0.55 },                 -- vermelho
     enemy2  = { 0.55, 0.90, 0.55 },                 -- verde
     enemy3  = { 1.00, 0.80, 0.40 },                 -- amarelo
+    enemy4  = { 0.78, 0.55, 0.95 },                 -- roxo
+    enemy5  = { 0.95, 0.55, 0.80 },                 -- rosa
+    enemy6  = { 0.45, 0.85, 0.85 },                 -- ciano/teal
     neutral = { 0.86, 0.86, 0.86 },                 -- cinza claro
 }
 

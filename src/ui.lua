@@ -1,10 +1,10 @@
 -- UI: HUD topo, card de briefing, cards de power e badges acumulados.
 local fontm        = require("src.managers.font")
 local screen       = require("src.screen")
-local colors       = require("src.colors")
-local powers_data  = require("src.powers.data")
-local powers_shapes = require("src.powers.shapes")
-local powers_icons = require("src.powers.icons")
+local colors       = require("src.render.colors")
+local powers_data  = require("src.systems.powers.data")
+local powers_shapes = require("src.render.shapes")
+local powers_icons = require("src.systems.powers.icons")
 
 local M = {}
 
@@ -12,6 +12,14 @@ function M.init() end
 
 local function point_in_rect(px, py, x, y, w, h)
     return px >= x and px <= x + w and py >= y and py <= y + h
+end
+
+-- Maior fonte cujo getWidth(text) cabe em max_w.
+local function fit_region_font(text, max_w)
+    for _, size in ipairs({ 32, 28, 24, 20 }) do
+        if fontm.get(size):getWidth(text) <= max_w then return size end
+    end
+    return 20
 end
 
 -- Card de briefing (lateral superior esquerdo) ----------------------------------
@@ -93,8 +101,8 @@ function M.draw_hud(world)
     if world.state ~= "playing" then return end
     fontm.set(20)
     love.graphics.setColor(0.10, 0.10, 0.13)
-    local player_n, total_n = 0, #world.countries
-    for _, c in ipairs(world.countries) do
+    local player_n, total_n = 0, #world.tiles
+    for _, c in ipairs(world.tiles) do
         if c.owner == "player" then player_n = player_n + 1 end
     end
     love.graphics.print(string.format("%s   %d/%d   IAs: %d   FPS %d",
@@ -117,9 +125,10 @@ function M.draw_pre_match(world)
     love.graphics.print(string.format("PARTIDA #%d", prev.match_number or 1),
         CARD_X + CARD_PAD, L.y_match)
 
-    fontm.set(32)
+    local upper_region = string.upper(tostring(prev.region))
+    fontm.set(fit_region_font(upper_region, CARD_W - CARD_PAD * 2))
     love.graphics.setColor(0.10, 0.10, 0.13, 1)
-    love.graphics.printf(string.upper(tostring(prev.region)),
+    love.graphics.printf(upper_region,
         CARD_X + CARD_PAD, L.y_region, CARD_W - CARD_PAD * 2, "left")
 
     fontm.set(16)

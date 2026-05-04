@@ -5,7 +5,7 @@
 -- https://github.com/tabler/tabler-icons -- Copyright (c) 2020-2024 codecalm.net Paweł Kuna
 -- MIT License: permite uso, modificação e distribuição com a manutenção do aviso.
 
-local svg = require("src.powers.svg_path")
+local svg = require("src.utils.svg_path")
 
 local M = {}
 

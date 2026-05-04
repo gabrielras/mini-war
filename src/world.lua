@@ -1,35 +1,39 @@
 -- Estado central da partida.
--- Cria countries jogáveis + scenery (resto do continente), gerencia batches,
+-- Cria tiles jogáveis + decor (resto do continente), gerencia batches,
 -- detecta vitória/derrota.
 
-local map           = require("src.map")
-local Country       = require("src.country")
+local map           = require("src.data.map_loader")
+local Tile       = require("src.entities.tile")
 local mathu         = require("src.utils.math")
 local geom          = require("src.utils.geom")
-local Batch         = require("src.troop_batch")
-local combat        = require("src.combat")
-local config        = require("src.config")
-local powers_data   = require("src.powers.data")
-local powers_effects = require("src.powers.effects")
+local Batch         = require("src.entities.batch")
+local combat        = require("src.systems.combat")
+local config        = require("src.data.config")
+local level         = require("src.systems.level")
+local powers_data   = require("src.systems.powers.data")
+local powers_effects = require("src.systems.powers.effects")
 
 local World = {}
 World.__index = World
 
 function World.new()
     local self = setmetatable({}, World)
-    self.countries = {}      -- jogáveis
+    self.tiles = {}      -- jogáveis
     self.scenery   = {}      -- países off (só polys_screen)
     self.batches = {}
     self.time = 0
     self.state = "playing"
     self.region = "Europe"
     self.seed = 0
-    self.num_paises = 0
+    self.num_tiles = 0
     self.num_ais = 0
     self.match_number = 0
     self.power_stacks = {}   -- {power_id -> int} acumulado entre partidas
     self.power_offer = {}    -- ids dos powers oferecidos no card atual
     self.power_chosen = false
+    self.eliminated = {}     -- list of { owner = ..., time = ... } por ordem de eliminação
+    self._owners_alive = {}  -- set de owners ainda vivos (player + opponents)
+    self.opponent_label = {} -- owner_id → "IA N" (display friendly)
     return self
 end
 
@@ -53,7 +57,7 @@ local function project_polys(polys, project)
     return out, minx, miny, maxx, maxy
 end
 
-local function build_country_data(item, project, id)
+local function build_tile_data(item, project, id)
     local polys_screen, minx, miny, maxx, maxy = project_polys(item.polys, project)
     -- centroide = pole of inaccessibility (centro do maior círculo inscrito).
     -- Garante que o disco do indicator e a origem dos batches fiquem dentro do polígono.
@@ -99,7 +103,25 @@ local function farthest_pick(candidates, n, get_xy)
     return picked
 end
 
-local AI_POOL = { "enemy1", "enemy2", "enemy3" }
+local AI_POOL = { "enemy1", "enemy2", "enemy3", "enemy4", "enemy5", "enemy6" }
+
+-- Aplica os parâmetros do level no config global (mutação); facilita o resto
+-- do código (country, batch, ai) ler config diretamente sem conhecer o level.
+local function apply_level_to_config(lvl)
+    config.initial_troops.player  = lvl.player.initial_troops
+    config.initial_troops.ai      = lvl.ai.initial_troops
+    config.initial_troops.neutral = lvl.neutral.troops
+    config.cap.player             = lvl.player.cap
+    config.cap.ai                 = lvl.ai.cap
+    config.cap.neutral            = lvl.neutral.cap
+    config.speed.player           = lvl.player.speed
+    config.speed.ai               = lvl.ai.speed
+    config.produce.player         = lvl.player.produce
+    config.produce.ai             = lvl.ai.produce
+    config.produce.neutral        = lvl.neutral.produce
+    config.ai.tick_min            = lvl.ai.tick_min
+    config.ai.tick_max            = lvl.ai.tick_max
+end
 
 -- Sorteia região / nº países / nº IAs / cores das IAs E constrói o mapa
 -- (countries + scenery + owners). Estado fica "pre_match" — mapa fica visível
@@ -108,37 +130,84 @@ function World:prepare_next_match(region)
     self.seed = os.time() + math.floor((love.timer.getTime() * 1e6) % 1e6)
     math.randomseed(self.seed)
 
-    local picked_region
-    if region then
-        picked_region = region
-    else
-        local pool = {}
-        for _, r in ipairs(map.REGIONS) do
-            if r ~= self.region then pool[#pool + 1] = r end
-        end
-        picked_region = pool[math.random(#pool)] or self.region or map.REGIONS[1]
+    local next_match = (self.match_number or 0) + 1
+    local next_level = level.for_match(next_match)
+
+    local function pick_target(rgn)
+        local opts = map.opts_for(rgn)
+        local size = map.region_size(rgn)
+        local hi = math.min(opts.tiles_max or next_level.tiles_max, size)
+        local lo = math.min(next_level.tiles_min, hi)
+        if hi < 1 then return nil end
+        return math.random(lo, hi)
     end
 
-    local num_paises = math.random(config.match.countries_min, config.match.countries_max)
-    local num_ais = math.random(config.match.ais_min, config.match.ais_max)
+    -- Tenta gerar cluster: se a região escolhida falhar, exclui e tenta outra.
+    -- match_number só incrementa quando consegue.
+    local tried = {}
+    local picked_region, items, num_tiles
+    local n_attempts = #map.REGIONS + 1
 
-    -- escolhe quais cores de IA serão usadas, embaralhando o pool
+    for _ = 1, n_attempts do
+        if region then
+            picked_region = region
+            region = nil
+        else
+            local pool = {}
+            for _, r in ipairs(map.REGIONS) do
+                if r ~= self.region and not tried[r] then pool[#pool + 1] = r end
+            end
+            if #pool == 0 then
+                for _, r in ipairs(map.REGIONS) do
+                    if not tried[r] then pool[#pool + 1] = r end
+                end
+            end
+            if #pool == 0 then break end
+            picked_region = pool[math.random(#pool)]
+        end
+
+        local target = pick_target(picked_region)
+        if target then
+            items = map.pick_cluster(picked_region, target)
+            if items and #items > 0 then
+                num_tiles = #items
+                break
+            end
+        end
+        print(string.format("[world] cluster falhou pra %s, tentando outra", picked_region))
+        tried[picked_region] = true
+        items = nil
+    end
+
+    if not items then
+        print("[world] FATAL: nenhuma região conseguiu gerar cluster")
+        self.tiles = {}
+        self.scenery = {}
+        return
+    end
+
+    -- compromete a partida agora que temos um cluster válido
+    self.match_number = next_match
+    self.level = next_level
+    apply_level_to_config(self.level)
+
+    local num_ais = self.level.opponents
+
     local owner_pool = {}
     for _, o in ipairs(AI_POOL) do owner_pool[#owner_pool + 1] = o end
     mathu.shuffle(owner_pool)
     local ai_owners = {}
     for i = 1, math.min(num_ais, #owner_pool) do ai_owners[i] = owner_pool[i] end
 
-    self.match_number = (self.match_number or 0) + 1
     self.preview = {
         region       = picked_region,
-        num_paises   = num_paises,
+        num_tiles    = num_tiles,
         num_ais      = num_ais,
         ai_owners    = ai_owners,
         match_number = self.match_number,
     }
     self.region = picked_region
-    self.num_paises = num_paises
+    self.num_tiles = num_tiles
     self.num_ais = num_ais
 
     -- sorteia oferta de powers (offer_size) do pool
@@ -149,19 +218,20 @@ function World:prepare_next_match(region)
     for i = 1, n_offer do self.power_offer[i] = pool[i] end
     self.power_chosen = false
 
-    self:_build_match(self.preview)
+    self:_build_match(self.preview, items)
 
     self.batches = {}
     self.state = "pre_match"
     self.time = 0
 
-    print(string.format("[preview] region=%s paises=%d ias=%d seed=%d",
-        self.region, self.num_paises, self.num_ais, self.seed))
+    print(string.format("[preview] match=%d region=%s tiles=%d ias=%d parallel=%d seed=%d",
+        self.match_number, self.region, self.num_tiles, self.num_ais,
+        self.level.ai.parallelism, self.seed))
 end
 
 -- Inicia a partida preparada por prepare_next_match (libera ai/input).
 function World:new_match()
-    if not self.preview or #self.countries == 0 then
+    if not self.preview or #self.tiles == 0 then
         self:prepare_next_match()
     end
     powers_effects.apply(self, self.power_stacks)
@@ -183,11 +253,9 @@ function World:choose_power(power_id)
     self.power_chosen = true
 end
 
-function World:_build_match(prev)
-    local items = map.pick_cluster(prev.region, prev.num_paises)
+function World:_build_match(prev, items)
     if not items or #items == 0 then
-        print("[world] sem cluster pra " .. self.region)
-        self.countries = {}
+        self.tiles = {}
         self.scenery = {}
         return
     end
@@ -196,10 +264,10 @@ function World:_build_match(prev)
     local project = map.build_projector(items)
 
     -- jogáveis
-    self.countries = {}
+    self.tiles = {}
     for i, it in ipairs(items) do
-        local data = build_country_data(it, project, i)
-        self.countries[i] = Country.new(data)
+        local data = build_tile_data(it, project, i)
+        self.tiles[i] = Tile.new(data)
     end
 
     -- adjacência geométrica entre jogáveis
@@ -208,8 +276,8 @@ function World:_build_match(prev)
         for j = i + 1, #items do
             if geom.bbox_overlap(items[i].bbox, items[j].bbox, ADJ_GEO) then
                 if geom.are_adjacent(items[i].polys, items[j].polys, ADJ_GEO) then
-                    table.insert(self.countries[i].neighbors, self.countries[j])
-                    table.insert(self.countries[j].neighbors, self.countries[i])
+                    table.insert(self.tiles[i].neighbors, self.tiles[j])
+                    table.insert(self.tiles[j].neighbors, self.tiles[i])
                 end
             end
         end
@@ -226,39 +294,46 @@ function World:_build_match(prev)
     -- owners via farthest-point: 1 player + N IAs
     local total = self.num_ais + 1
     local indices = {}
-    for i = 1, #self.countries do indices[i] = i end
+    for i = 1, #self.tiles do indices[i] = i end
     local picks = farthest_pick(indices, total, function(i)
-        local c = self.countries[i]
+        local c = self.tiles[i]
         return c.centroid.x, c.centroid.y
     end)
 
     if #picks >= 1 then
-        local pc = self.countries[picks[1]]
-        pc.owner = "player"
+        local pc = self.tiles[picks[1]]
+        pc:set_owner("player")    -- recalcula cap + produce_rate
         pc.troops = config.initial_troops.player
     end
+    self.opponent_label = {}
+    self._owners_alive  = { player = true }
+    self.eliminated     = {}
     for ai_i = 1, self.num_ais do
         if picks[ai_i + 1] and prev.ai_owners[ai_i] then
-            local ac = self.countries[picks[ai_i + 1]]
-            ac.owner = prev.ai_owners[ai_i]
+            local ac = self.tiles[picks[ai_i + 1]]
+            ac:set_owner(prev.ai_owners[ai_i])
             ac.troops = config.initial_troops.ai
+            self.opponent_label[prev.ai_owners[ai_i]] = string.format("IA %d", ai_i)
+            self._owners_alive[prev.ai_owners[ai_i]] = true
         end
     end
 
-    for _, c in ipairs(self.countries) do
-        if c.owner == "neutral" then
-            c.troops = config.initial_troops.neutral
+    -- neutrais: valor fixo (do level), sem produção. Estáticos no mapa.
+    local n_troops = self.level.neutral.troops
+    for _, t in ipairs(self.tiles) do
+        if t.owner == "neutral" then
+            t.troops = n_troops
         end
     end
 
-    print(string.format("[match] region=%s paises=%d ias=%d seed=%d",
-        self.region, self.num_paises, self.num_ais, self.seed))
+    print(string.format("[match] region=%s tiles=%d ias=%d seed=%d",
+        self.region, self.num_tiles, self.num_ais, self.seed))
 end
 
 function World:update(dt)
     if self.state ~= "playing" then return end
     self.time = self.time + dt
-    for _, c in ipairs(self.countries) do c:update(dt) end
+    for _, c in ipairs(self.tiles) do c:update(dt) end
     combat.update_flash_cooldowns(self, dt)
 
     -- batches: cada unidade é absorvida ao tocar borda do disco destino;
@@ -273,14 +348,28 @@ function World:update(dt)
         end
     end
 
-    -- vitória/derrota: vai direto pro briefing da próxima partida
+    -- detecta owners eliminados nessa frame (sem tiles)
+    local current_owners = {}
     local player_count, enemy_count = 0, 0
-    for _, c in ipairs(self.countries) do
-        if c.owner == "player" then player_count = player_count + 1
-        elseif c.owner ~= "neutral" then enemy_count = enemy_count + 1 end
+    for _, c in ipairs(self.tiles) do
+        if c.owner == "player" then
+            player_count = player_count + 1
+            current_owners.player = true
+        elseif c.owner ~= "neutral" then
+            enemy_count = enemy_count + 1
+            current_owners[c.owner] = true
+        end
     end
-    if player_count == 0 or enemy_count == 0 then
-        self:prepare_next_match()
+    for owner in pairs(self._owners_alive) do
+        if not current_owners[owner] then
+            self.eliminated[#self.eliminated + 1] = { owner = owner, time = self.time }
+            self._owners_alive[owner] = nil
+        end
+    end
+    if player_count == 0 then
+        self.state = "defeat"
+    elseif enemy_count == 0 then
+        self.state = "victory"
     end
 end
 
@@ -291,8 +380,8 @@ function World:spawn_batch(origin, target)
     table.insert(self.batches, Batch.new(origin, target, count, origin.owner))
 end
 
-function World:country_at(x, y)
-    for _, c in ipairs(self.countries) do
+function World:tile_at(x, y)
+    for _, c in ipairs(self.tiles) do
         if c:point_inside(x, y) then return c end
     end
     return nil

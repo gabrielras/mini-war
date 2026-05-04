@@ -1,7 +1,7 @@
 -- Combate por unidade absorvida (estilo State.io).
 -- Cada unidade que toca a borda do disco destino dispara apply_one.
 local audio  = require("src.managers.audio")
-local config = require("src.config")
+local config = require("src.data.config")
 
 local M = {}
 
@@ -15,7 +15,7 @@ local function trigger_flash(target)
 end
 
 function M.update_flash_cooldowns(world, dt)
-    for _, c in ipairs(world.countries) do
+    for _, c in ipairs(world.tiles) do
         if c._flash_cd and c._flash_cd > 0 then
             c._flash_cd = math.max(0, c._flash_cd - dt)
         end

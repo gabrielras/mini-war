@@ -3,8 +3,8 @@
 return {
     -- Geração da partida
     match = {
-        countries_min       = 12,
-        countries_max       = 22,
+        tiles_min       = 12,
+        tiles_max       = 22,
         ais_min             = 1,
         ais_max             = 3,
         adjacency_threshold = 0.05,

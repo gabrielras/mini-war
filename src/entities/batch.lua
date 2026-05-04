@@ -5,8 +5,8 @@
 -- centróide do disco. Unidade some ao tocar a borda do disco — visualmente
 -- "passa por trás" do disco branco do indicator (que é desenhado depois).
 
-local config = require("src.config")
-local combat = require("src.combat")
+local config = require("src.data.config")
+local combat = require("src.systems.combat")
 
 local Batch = {}
 Batch.__index = Batch

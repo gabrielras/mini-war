@@ -1,5 +1,5 @@
--- Carrega GeoJSON, monta as 5 regioes selecionaveis, computa adjacencia,
--- e expoe pick_cluster + render polygons.
+-- Carrega GeoJSON, monta as regioes selecionaveis, computa adjacencia
+-- (por região, com per-region overrides), e expoe pick_cluster + render.
 
 local json = require("lib.json")
 local geom = require("src.utils.geom")
@@ -14,11 +14,64 @@ M.MAP_X = (M.W - M.MAP_W) / 2
 M.MAP_Y = (M.H - M.MAP_H) / 2
 
 local MIN_AREA = 0.5
-local ADJ_THRESHOLD = 0.05
-local OUTLIER_RATIO = 5
 local PICK_ATTEMPTS = 50
 
-M.REGIONS = { "Europe", "USA", "Brazil", "South America", "Africa" }
+M.REGIONS = {
+    "Europe", "USA", "Brazil", "South America", "Africa",
+    "América Central", "América Latina", "China", "Russia", "Ásia Pacífico",
+}
+
+-- Per-region overrides: adjacência, outlier, tiles_max, fully_connected.
+-- Defaults: 0.05° / 5x / nil (usa level.tiles_max) / false.
+local DEFAULT_OPTS = {
+    adjacency_threshold = 0.05,
+    outlier_ratio       = 5,
+    tiles_max           = nil,    -- nil = usa level.tiles_max
+    fully_connected     = false,
+}
+
+local REGION_OPTIONS = {
+    ["América Central"] = { adjacency_threshold = 2.0, outlier_ratio = 50 },
+    ["América Latina"]  = { adjacency_threshold = 0.05, outlier_ratio = 50 },
+    ["Ásia Pacífico"]   = { fully_connected = true,  outlier_ratio = math.huge },
+    ["USA"]             = { tiles_max = 50 },
+    ["Brazil"]          = { tiles_max = 26 },
+    ["China"]           = { tiles_max = 33 },
+    ["Russia"]          = { tiles_max = 50 },
+}
+
+function M.opts_for(region)
+    local o = REGION_OPTIONS[region]
+    if not o then return DEFAULT_OPTS end
+    return {
+        adjacency_threshold = o.adjacency_threshold or DEFAULT_OPTS.adjacency_threshold,
+        outlier_ratio       = o.outlier_ratio       or DEFAULT_OPTS.outlier_ratio,
+        tiles_max           = o.tiles_max,
+        fully_connected     = o.fully_connected or false,
+    }
+end
+
+-- Pools de paises por região "manual" (não vêm de filtro CONTINENT direto).
+local AMERICA_CENTRAL_NAMES = {
+    Mexico=true, Belize=true, Guatemala=true, Honduras=true,
+    ["El Salvador"]=true, Nicaragua=true, ["Costa Rica"]=true, Panama=true,
+    Cuba=true, Haiti=true, ["Dominican Rep."]=true,
+}
+
+-- corredor: México + CA + parte norte da América do Sul
+local AMERICA_LATINA_NAMES = {
+    Mexico=true, Belize=true, Guatemala=true, Honduras=true,
+    ["El Salvador"]=true, Nicaragua=true, ["Costa Rica"]=true, Panama=true,
+    Colombia=true, Venezuela=true, Ecuador=true,
+    Peru=true, Bolivia=true,
+}
+
+local ASIA_PACIFIC_NAMES = {
+    Japan=true, ["South Korea"]=true, ["North Korea"]=true,
+    Taiwan=true, Mongolia=true,
+    Vietnam=true, Thailand=true, Cambodia=true, Laos=true, Myanmar=true,
+    Malaysia=true, Indonesia=true, Philippines=true,
+}
 
 -- mapeamento UF -> macrorregiao (DF excluido)
 local BR_STATE_TO_REGION = {
@@ -55,6 +108,11 @@ local function add_to_region(region, feature, name, owner_id)
     })
 end
 
+function M.region_size(region)
+    local list = features_by_region[region]
+    return list and #list or 0
+end
+
 function M.load_data()
     local t0 = love.timer.getTime()
     local countries = json.decode(love.filesystem.read("data/countries.geojson"))
@@ -71,6 +129,15 @@ function M.load_data()
         elseif cont == "South America" and p.ADMIN ~= "Brazil" then
             add_to_region("South America", f, name, name)
         end
+        if AMERICA_CENTRAL_NAMES[name] then
+            add_to_region("América Central", f, name, name)
+        end
+        if AMERICA_LATINA_NAMES[name] then
+            add_to_region("América Latina", f, name, name)
+        end
+        if ASIA_PACIFIC_NAMES[name] then
+            add_to_region("Ásia Pacífico", f, name, name)
+        end
     end
 
     for _, f in ipairs(states.features) do
@@ -85,17 +152,32 @@ function M.load_data()
             if macro then
                 add_to_region("South America", f, name, macro)
             end
+        elseif admin == "China" then
+            add_to_region("China", f, name, name)
+        elseif admin == "Russia" then
+            add_to_region("Russia", f, name, name)
         end
     end
 
-    -- adjacencia por regiao
-    for _, list in pairs(features_by_region) do
-        for i = 1, #list do
-            for j = i + 1, #list do
-                if geom.bbox_overlap(list[i].bbox, list[j].bbox, ADJ_THRESHOLD) then
-                    if geom.are_adjacent(list[i].polys, list[j].polys, ADJ_THRESHOLD) then
-                        list[i].neighbors[j] = true
-                        list[j].neighbors[i] = true
+    -- adjacencia por regiao (per-region threshold; fully_connected ignora distância)
+    for region, list in pairs(features_by_region) do
+        local opts = M.opts_for(region)
+        if opts.fully_connected then
+            for i = 1, #list do
+                for j = i + 1, #list do
+                    list[i].neighbors[j] = true
+                    list[j].neighbors[i] = true
+                end
+            end
+        else
+            local thresh = opts.adjacency_threshold
+            for i = 1, #list do
+                for j = i + 1, #list do
+                    if geom.bbox_overlap(list[i].bbox, list[j].bbox, thresh) then
+                        if geom.are_adjacent(list[i].polys, list[j].polys, thresh) then
+                            list[i].neighbors[j] = true
+                            list[j].neighbors[i] = true
+                        end
                     end
                 end
             end
@@ -151,6 +233,7 @@ local function cluster_radius(list, order)
 end
 
 local function has_size_outlier(list, order, ratio)
+    if ratio == math.huge then return false end
     local sum = 0
     for _, idx in ipairs(order) do sum = sum + list[idx].area end
     local avg = sum / #order
@@ -163,12 +246,13 @@ end
 function M.pick_cluster(region, target)
     local list = features_by_region[region] or {}
     if #list == 0 then return nil end
+    local opts = M.opts_for(region)
     local goal = math.min(target, #list)
     local best, best_radius = nil, math.huge
     for _ = 1, PICK_ATTEMPTS do
         local seed_i = math.random(#list)
         local order = bfs_from(list, seed_i, goal)
-        if #order == goal and not has_size_outlier(list, order, OUTLIER_RATIO) then
+        if #order == goal and not has_size_outlier(list, order, opts.outlier_ratio) then
             local r = cluster_radius(list, order)
             if r < best_radius then best_radius = r; best = order end
         end
