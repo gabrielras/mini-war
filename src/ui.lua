@@ -4,7 +4,8 @@ local screen       = require("src.screen")
 local colors       = require("src.render.colors")
 local powers_data  = require("src.systems.powers.data")
 local powers_shapes = require("src.render.shapes")
-local powers_icons = require("src.systems.powers.icons")
+local powers_icons = require("src.render.icons")
+local i18n         = require("src.managers.i18n")
 
 local M = {}
 
@@ -23,7 +24,8 @@ local function fit_region_font(text, max_w)
 end
 
 -- Card de briefing (lateral superior esquerdo) ----------------------------------
-local CARD_X, CARD_Y = 64, 64
+-- CARD_Y deixa espaço pro header (PAD 16 + HIT 56 + folga 24 = 96).
+local CARD_X, CARD_Y = 64, 96
 local CARD_W = 320
 local CARD_PAD = 24
 local CARD_RADIUS = 10
@@ -31,15 +33,10 @@ local AI_DOT_R = 14
 local AI_DOT_GAP = 36
 local START_BTN_H = 52
 
--- Cards de power (centro/direita) -----------------------------------------------
-local POWER_CARD_W = 240
-local POWER_CARD_H = 320
-local POWER_CARD_GAP = 24
-local POWER_CARD_Y = (screen.H - 320) / 2
-local POWER_CARD_PAD = 16
-local POWER_CARD_RADIUS = 12
-local POWER_SHAPE_SIZE = 110
-local POWER_BTN_H = 44
+-- Power tiles (centro/direita) — só shape + ícone, sem card/título/descrição.
+local POWER_SHAPE_SIZE = 140
+local POWER_GAP        = 32
+local POWER_HIT_PAD    = 12   -- bbox do hit-test um pouco maior que o shape
 
 -- Badges (rodapé) ---------------------------------------------------------------
 local BADGE_SIZE = 44
@@ -74,45 +71,40 @@ local function briefing_layout()
     }
 end
 
--- Calcula posições dos N power cards centralizados na área à direita do briefing.
+-- Ratio do ícone dentro do shape. O rotated_square "rouba" área visual nos
+-- cantos do diamond, então o ícone precisa ser maior pra parecer
+-- proporcional aos shapes circle/rounded_square.
+local function icon_ratio(shape)
+    if shape == "rotated_square" then return 0.68 end
+    return 0.60
+end
+
+-- Posições dos N shapes de power, centralizados horizontalmente em todo o
+-- viewport (a shop é full-screen, sem sidebar). Centro vertical: screen.H/2.
 local function power_cards_layout(n)
-    local area_x = CARD_X + CARD_W + 32
-    local area_w = screen.W - area_x - 32
-    local total_w = n * POWER_CARD_W + (n - 1) * POWER_CARD_GAP
-    local start_x = area_x + (area_w - total_w) / 2
+    local total_w = n * POWER_SHAPE_SIZE + (n - 1) * POWER_GAP
+    local start_x = (screen.W - total_w) / 2
+    local cy      = screen.H / 2
+    local hit     = POWER_SHAPE_SIZE + POWER_HIT_PAD * 2
     local rects = {}
     for i = 1, n do
+        local cx = start_x + (i - 1) * (POWER_SHAPE_SIZE + POWER_GAP) + POWER_SHAPE_SIZE / 2
         rects[i] = {
-            x = start_x + (i - 1) * (POWER_CARD_W + POWER_CARD_GAP),
-            y = POWER_CARD_Y,
-            w = POWER_CARD_W,
-            h = POWER_CARD_H,
+            cx = cx, cy = cy,
+            x  = cx - hit / 2,
+            y  = cy - hit / 2,
+            w  = hit,
+            h  = hit,
         }
-        rects[i].btn_x = rects[i].x + POWER_CARD_PAD
-        rects[i].btn_y = rects[i].y + POWER_CARD_H - POWER_CARD_PAD - POWER_BTN_H
-        rects[i].btn_w = POWER_CARD_W - POWER_CARD_PAD * 2
-        rects[i].btn_h = POWER_BTN_H
     end
     return rects
 end
 
--- HUD ---------------------------------------------------------------------------
-function M.draw_hud(world)
-    if world.state ~= "playing" then return end
-    fontm.set(20)
-    love.graphics.setColor(0.10, 0.10, 0.13)
-    local player_n, total_n = 0, #world.tiles
-    for _, c in ipairs(world.tiles) do
-        if c.owner == "player" then player_n = player_n + 1 end
-    end
-    love.graphics.print(string.format("%s   %d/%d   IAs: %d   FPS %d",
-        tostring(world.region), player_n, total_n, world.num_ais,
-        love.timer.getFPS()), 14, 12)
-end
-
--- Card de briefing (com COMEÇAR bloqueado se ainda não escolheu power)
+-- Card de briefing. Renderiza sempre que houver `world.preview` (a partida
+-- já foi preparada). Não consulta `world.state`: a UI da cena é controlada
+-- pela própria cena ativa, não pelo ciclo de vida do mundo.
 function M.draw_pre_match(world)
-    if world.state ~= "pre_match" or not world.preview then return end
+    if not world.preview then return end
     local prev = world.preview
     local L = briefing_layout()
 
@@ -122,7 +114,7 @@ function M.draw_pre_match(world)
 
     fontm.set(14)
     love.graphics.setColor(0.55, 0.55, 0.60, 1)
-    love.graphics.print(string.format("PARTIDA #%d", prev.match_number or 1),
+    love.graphics.print(string.format(i18n.t("pre_match.match"), prev.match_number or 1),
         CARD_X + CARD_PAD, L.y_match)
 
     local upper_region = string.upper(tostring(prev.region))
@@ -133,7 +125,7 @@ function M.draw_pre_match(world)
 
     fontm.set(16)
     love.graphics.setColor(0.45, 0.45, 0.50, 1)
-    love.graphics.print("Adversários", CARD_X + CARD_PAD, L.y_label)
+    love.graphics.print(i18n.t("pre_match.opponents"), CARD_X + CARD_PAD, L.y_label)
 
     local dx = CARD_X + CARD_PAD + AI_DOT_R
     local dy = L.y_dots + AI_DOT_R
@@ -143,21 +135,17 @@ function M.draw_pre_match(world)
         love.graphics.circle("fill", dx + (i - 1) * AI_DOT_GAP, dy, AI_DOT_R, 48)
     end
 
-    -- botão COMEÇAR (bloqueado se !power_chosen)
-    if world.power_chosen then
-        love.graphics.setColor(0.18, 0.18, 0.20, 1)
-    else
-        love.graphics.setColor(0.65, 0.65, 0.68, 1)
-    end
+    -- botão CONTINUAR (sempre liberado; power é escolhido na shop seguinte).
+    love.graphics.setColor(0.18, 0.18, 0.20, 1)
     love.graphics.rectangle("fill", L.btn_x, L.btn_y, L.btn_w, L.btn_h, 8, 8)
     fontm.set(24)
-    love.graphics.setColor(1, 1, 1, world.power_chosen and 1 or 0.7)
-    love.graphics.printf("COMEÇAR", L.btn_x, L.btn_y + 12, L.btn_w, "center")
+    love.graphics.setColor(1, 1, 1, 1)
+    love.graphics.printf(i18n.t("pre_match.continue"), L.btn_x, L.btn_y + 12, L.btn_w, "center")
 end
 
--- Cards de power (só visíveis se ainda não escolheu)
+-- Cards de power. Desenha shape+ícone enquanto o power não foi escolhido.
 function M.draw_power_offer(world)
-    if world.state ~= "pre_match" or world.power_chosen then return end
+    if world.power_chosen then return end
     if not world.power_offer or #world.power_offer == 0 then return end
     local rects = power_cards_layout(#world.power_offer)
 
@@ -165,34 +153,8 @@ function M.draw_power_offer(world)
         local p = powers_data.by_id(pid)
         if p then
             local r = rects[i]
-            -- card branco
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.rectangle("fill", r.x, r.y, r.w, r.h, POWER_CARD_RADIUS, POWER_CARD_RADIUS)
-
-            -- shape + icon centrados no topo
-            local cx = r.x + r.w / 2
-            local cy = r.y + POWER_CARD_PAD + POWER_SHAPE_SIZE / 2 + 8
-            powers_shapes.draw(p.shape, cx, cy, POWER_SHAPE_SIZE, p.shape_color)
-            powers_icons.draw(p.icon, cx, cy, POWER_SHAPE_SIZE * 0.62, p.icon_color, p.icon_color2)
-
-            -- título
-            fontm.set(22)
-            love.graphics.setColor(0.10, 0.10, 0.13, 1)
-            local title_y = cy + POWER_SHAPE_SIZE / 2 + 16
-            love.graphics.printf(p.name, r.x + POWER_CARD_PAD, title_y, r.w - POWER_CARD_PAD * 2, "center")
-
-            -- descrição
-            fontm.set(14)
-            love.graphics.setColor(0.45, 0.45, 0.50, 1)
-            love.graphics.printf(p.desc, r.x + POWER_CARD_PAD, title_y + 32,
-                r.w - POWER_CARD_PAD * 2, "center")
-
-            -- botão ESCOLHER
-            love.graphics.setColor(0.18, 0.18, 0.20, 1)
-            love.graphics.rectangle("fill", r.btn_x, r.btn_y, r.btn_w, r.btn_h, 8, 8)
-            fontm.set(18)
-            love.graphics.setColor(1, 1, 1, 1)
-            love.graphics.printf("ESCOLHER", r.btn_x, r.btn_y + 11, r.btn_w, "center")
+            powers_shapes.draw(p.shape, r.cx, r.cy, POWER_SHAPE_SIZE, p.shape_color)
+            powers_icons.draw(p.icon, r.cx, r.cy, POWER_SHAPE_SIZE * icon_ratio(p.shape), p.icon_color, p.icon_color2)
         end
     end
 end
@@ -214,49 +176,51 @@ function M.draw_badges(world)
     for i, e in ipairs(entries) do
         local x = start_x + (i - 1) * (BADGE_SIZE + BADGE_GAP) + BADGE_SIZE / 2
         local y = BADGE_Y + BADGE_SIZE / 2
+        -- Mesmo icon_ratio do draw_power_offer pra que shop e badge fiquem
+        -- visualmente coesos (rotated_square usa ratio maior pra compensar).
         powers_shapes.draw(e.p.shape, x, y, BADGE_SIZE, e.p.shape_color)
-        powers_icons.draw(e.p.icon, x, y, BADGE_SIZE * 0.60, e.p.icon_color, e.p.icon_color2)
+        powers_icons.draw(e.p.icon, x, y, BADGE_SIZE * icon_ratio(e.p.shape), e.p.icon_color, e.p.icon_color2)
 
-        -- contador (círculo branco com número escuro no canto sup. direito)
+        -- Contador no canto sup. direito: mesma cor da forma do power,
+        -- número branco. Sem aro extra.
         local bx = x + BADGE_SIZE * 0.36
         local by = y - BADGE_SIZE * 0.36
         local br = 10
-        love.graphics.setColor(1, 1, 1, 1)
+        love.graphics.setColor(e.p.shape_color)
         love.graphics.circle("fill", bx, by, br, 32)
-        love.graphics.setColor(0.10, 0.10, 0.13, 1)
-        love.graphics.setLineWidth(1.5)
-        love.graphics.circle("line", bx, by, br, 32)
-        fontm.set(12)
+        fontm.set_bold(12)
+        love.graphics.setColor(1, 1, 1, 1)
         local s = tostring(e.n)
-        local font = fontm.get(12)
+        local font = fontm.get_bold(12)
         local tw = font:getWidth(s)
         local th = font:getHeight()
         love.graphics.print(s, bx - tw / 2, by - th / 2)
     end
 end
 
-function M.handle_click(world, mx, my)
-    if world.state ~= "pre_match" then return nil end
+-- Hit-test do botão do briefing (CONTINUAR no pre_match). Aceita qualquer
+-- world.state — a cena pre_match é quem chama, e isso vale também no caso
+-- de retomada (back do match preserva state="playing").
+function M.click_briefing_button(world, mx, my)
+    if not world.preview then return nil end
+    local L = briefing_layout()
+    if point_in_rect(mx, my, L.btn_x, L.btn_y, L.btn_w, L.btn_h) then
+        return "continue"
+    end
+    return nil
+end
 
-    -- power cards
-    if not world.power_chosen and world.power_offer and #world.power_offer > 0 then
-        local rects = power_cards_layout(#world.power_offer)
-        for i, pid in ipairs(world.power_offer) do
-            local r = rects[i]
-            if point_in_rect(mx, my, r.btn_x, r.btn_y, r.btn_w, r.btn_h) then
-                return "choose", pid
-            end
+-- Hit-test dos shapes de power (usado pela shop).
+function M.click_power(world, mx, my)
+    if world.power_chosen then return nil end
+    if not world.power_offer or #world.power_offer == 0 then return nil end
+    local rects = power_cards_layout(#world.power_offer)
+    for i, pid in ipairs(world.power_offer) do
+        local r = rects[i]
+        if point_in_rect(mx, my, r.x, r.y, r.w, r.h) then
+            return "choose", pid
         end
     end
-
-    -- COMEÇAR (só funciona se já escolheu)
-    if world.power_chosen then
-        local L = briefing_layout()
-        if point_in_rect(mx, my, L.btn_x, L.btn_y, L.btn_w, L.btn_h) then
-            return "start"
-        end
-    end
-
     return nil
 end
 

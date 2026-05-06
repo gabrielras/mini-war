@@ -62,27 +62,26 @@ function M.draw_drag()
     local len = math.sqrt(dx * dx + dy * dy)
     if len < 4 then return end
     local ux, uy = dx / len, dy / len
-    local px, py = -uy, ux         -- perpendicular
+    local px, py = -uy, ux
 
-    -- ponta triangular
+    -- Mesma estética da arrow Tabler outline: linha base + dois traços a 45°
+    -- na ponta (sem fill triangular, só stroke).
     local TIP_LEN = 14
-    local TIP_HALF = 7
-    local stub_x = cx - ux * TIP_LEN
-    local stub_y = cy - uy * TIP_LEN
+    local color = { 0.10, 0.35, 0.85 }
 
-    local color = { 0.10, 0.35, 0.85 }    -- azul mais saturado/escuro pra contrastar com o territorio
-
-    -- linha (do origem ate a base do triangulo)
     love.graphics.setLineStyle("smooth")
+    love.graphics.setLineJoin("bevel")
     love.graphics.setLineWidth(3)
     love.graphics.setColor(color[1], color[2], color[3], 0.95)
-    love.graphics.line(ox, oy, stub_x, stub_y)
 
-    -- triangulo na ponta
-    love.graphics.polygon("fill",
-        cx, cy,
-        stub_x + px * TIP_HALF, stub_y + py * TIP_HALF,
-        stub_x - px * TIP_HALF, stub_y - py * TIP_HALF)
+    -- linha base (origem → ponta)
+    love.graphics.line(ox, oy, cx, cy)
+
+    -- 2 traços diagonais formando o "V" da ponta (45°)
+    local b_x = cx - ux * TIP_LEN
+    local b_y = cy - uy * TIP_LEN
+    love.graphics.line(cx, cy, b_x + px * TIP_LEN, b_y + py * TIP_LEN)
+    love.graphics.line(cx, cy, b_x - px * TIP_LEN, b_y - py * TIP_LEN)
 end
 
 return M

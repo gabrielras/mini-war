@@ -24,8 +24,9 @@ local function init_state(world)
         threshold  = { 25, 35 },
         prudence   = { 0.0, 0.4 },
     }
+    -- Em menu_mode, IA ataca já no primeiro tick (sem cooldown inicial).
     return {
-        next_tick   = config.ai.grace_period,
+        next_tick   = world.menu_mode and 0 or config.ai.grace_period,
         aggression  = rand_in(pr.aggression),
         threshold   = rand_in(pr.threshold),
         prudence    = rand_in(pr.prudence),

@@ -1,12 +1,13 @@
--- Cena de fim de partida: modal centralizado com VITÓRIA/DERROTA + info do
--- mapa (região, partida) + tempo + ranking de eliminação.
--- - Vitória: PRÓXIMA PARTIDA → mantém o run (powers acumulados, match_number).
--- - Derrota: VOLTAR AO MENU → run termina; main_menu cria run novo do zero.
+-- Cena de fim de partida: mapa borrado + escuro como fundo, texto direto
+-- (sem modal). Vitória avança a run; derrota limpa o save.
 
 local world_render = require("src.render.world")
 local fontm        = require("src.managers.font")
 local screen       = require("src.screen")
 local colors       = require("src.render.colors")
+local i18n         = require("src.managers.i18n")
+local run          = require("src.managers.run")
+local dialog       = require("src.ui.dialog")
 
 local M = {}
 local current_world
@@ -14,10 +15,18 @@ local elapsed
 local result          -- "victory" | "defeat"
 local ranking         -- list of { owner, label, status, color }
 
-local MODAL_W = 520
-local ROW_H   = 28
-local BTN_H   = 56
-local BTN_W   = 280
+-- Layout vertical (todos centrados em x). Cada bloco tem font/altura própria.
+local TITLE_FONT     = 56
+local SUB_FONT       = 16
+local TIME_LABEL     = 13
+local TIME_FONT      = 32
+local RANK_LABEL     = 12
+local RANK_FONT      = 16
+local ROW_H          = 28
+local CTA_FONT       = 22
+
+local TEXT_LIGHT = { 1.00, 1.00, 1.00, 1 }
+local CTA_COLOR  = { 1.00, 1.00, 1.00, 1 }
 
 local function point_in_rect(px, py, x, y, w, h)
     return px >= x and px <= x + w and py >= y and py <= y + h
@@ -36,16 +45,14 @@ end
 
 local function build_ranking(world)
     local out = {}
-    -- 1) sobreviventes (no topo)
     for owner in pairs(world._owners_alive) do
         out[#out + 1] = {
             owner  = owner,
             label  = owner_label(world, owner),
-            status = "sobreviveu",
+            status = i18n.t("post_match.survived"),
             color  = colors.of(owner),
         }
     end
-    -- 2) eliminados em ordem reversa (último morto = melhor colocação)
     for i = #world.eliminated, 1, -1 do
         local e = world.eliminated[i]
         out[#out + 1] = {
@@ -58,18 +65,52 @@ local function build_ranking(world)
     return out
 end
 
-local function modal_layout()
+-- Posições verticais de cada bloco. Centralizadas no eixo Y.
+local function layout()
     local n = #ranking
-    local h = 24 + 56 + 16 + 22 + 16 + 28 + 16 + 22 + 8 + n * ROW_H + 24 + BTN_H + 24
-    local x = (screen.W - MODAL_W) / 2
-    local y = (screen.H - h) / 2
+    local total_h =
+        TITLE_FONT + 12 +
+        SUB_FONT   + 24 +
+        TIME_LABEL + 8  + TIME_FONT + 28 +
+        RANK_LABEL + 12 + n * ROW_H + 32 +
+        CTA_FONT   + 24
+    local y0 = (screen.H - total_h) / 2
+
+    local title_y = y0
+    local sub_y   = title_y + TITLE_FONT + 12
+    local tlbl_y  = sub_y   + SUB_FONT   + 24
+    local time_y  = tlbl_y  + TIME_LABEL + 8
+    local rlbl_y  = time_y  + TIME_FONT  + 28
+    local rrow_y  = rlbl_y  + RANK_LABEL + 12
+    local cta_y   = rrow_y  + n * ROW_H  + 32
+
     return {
-        x = x, y = y, w = MODAL_W, h = h,
-        btn_x = x + (MODAL_W - BTN_W) / 2,
-        btn_y = y + h - 24 - BTN_H,
-        btn_w = BTN_W,
-        btn_h = BTN_H,
+        title_y = title_y,
+        sub_y   = sub_y,
+        tlbl_y  = tlbl_y,
+        time_y  = time_y,
+        rlbl_y  = rlbl_y,
+        rrow_y  = rrow_y,
+        cta_y   = cta_y,
     }
+end
+
+-- Hit-test do CTA: bbox do texto centralizado.
+local function cta_rect()
+    local L = layout()
+    local f = fontm.get_bold(CTA_FONT)
+    local txt = (result == "victory")
+        and i18n.t("post_match.next_match")
+        or  i18n.t("post_match.back_menu")
+    local w = f:getWidth(txt)
+    local pad_x = 24
+    local box_w = w + pad_x * 2
+    local box_h = CTA_FONT + 16
+    return (screen.W - box_w) / 2, L.cta_y - 8, box_w, box_h
+end
+
+local function draw_bg()
+    world_render.draw(current_world)
 end
 
 function M.enter(params)
@@ -77,93 +118,84 @@ function M.enter(params)
     elapsed = params.elapsed or 0
     result = current_world.state    -- "victory" | "defeat"
     ranking = build_ranking(current_world)
+    run.set_scene("post_match")
 end
 
 function M.draw()
-    -- mundo de fundo + overlay escuro suave (sem blur)
-    world_render.draw(current_world)
-    love.graphics.setColor(0, 0, 0, 0.20)
-    love.graphics.rectangle("fill", 0, 0, screen.W, screen.H)
+    -- mapa de fundo borrado + escurecido (mesma estética da tela de idioma).
+    dialog.draw_backdrop(draw_bg, 0.55)
 
-    local L = modal_layout()
+    local L = layout()
 
-    -- modal branco arredondado
-    love.graphics.setColor(1, 1, 1, 1)
-    love.graphics.rectangle("fill", L.x, L.y, L.w, L.h, 12, 12)
+    -- VITÓRIA / DERROTA (sempre branco)
+    fontm.set_black(TITLE_FONT)
+    love.graphics.setColor(TEXT_LIGHT)
+    local title = (result == "victory")
+        and i18n.t("post_match.victory")
+        or  i18n.t("post_match.defeat")
+    love.graphics.printf(title, 0, L.title_y, screen.W, "center")
 
-    -- título VITÓRIA / DERROTA
-    fontm.set(48)
-    if result == "victory" then
-        love.graphics.setColor(0.30, 0.65, 0.35, 1)
-        love.graphics.printf("VITÓRIA", L.x, L.y + 24, L.w, "center")
-    else
-        love.graphics.setColor(0.85, 0.30, 0.30, 1)
-        love.graphics.printf("DERROTA", L.x, L.y + 24, L.w, "center")
-    end
-
-    -- região · partida #N
-    local sub_y = L.y + 24 + 56 + 16
-    fontm.set(16)
-    love.graphics.setColor(0.45, 0.45, 0.50, 1)
+    -- sub: REGION · partida #N
+    fontm.set_bold(SUB_FONT)
+    love.graphics.setColor(TEXT_LIGHT)
     love.graphics.printf(
-        string.format("%s · partida #%d",
+        string.format(i18n.t("post_match.sub"),
             string.upper(tostring(current_world.region)),
             current_world.match_number or 1),
-        L.x, sub_y, L.w, "center")
+        0, L.sub_y, screen.W, "center")
 
-    -- tempo
-    local time_label_y = sub_y + 22 + 16
-    fontm.set(13)
-    love.graphics.setColor(0.55, 0.55, 0.60, 1)
-    love.graphics.printf("TEMPO DA PARTIDA", L.x, time_label_y, L.w, "center")
-    fontm.set(28)
-    love.graphics.setColor(0.10, 0.10, 0.13, 1)
-    love.graphics.printf(format_time(elapsed), L.x, time_label_y + 16, L.w, "center")
+    -- TEMPO DA PARTIDA + MM:SS
+    fontm.set_bold(TIME_LABEL)
+    love.graphics.setColor(TEXT_LIGHT)
+    love.graphics.printf(i18n.t("post_match.time"), 0, L.tlbl_y, screen.W, "center")
+    fontm.set_black(TIME_FONT)
+    love.graphics.setColor(TEXT_LIGHT)
+    love.graphics.printf(format_time(elapsed), 0, L.time_y, screen.W, "center")
 
-    -- ranking
-    local rank_y = time_label_y + 16 + 28 + 16
-    fontm.set(12)
-    love.graphics.setColor(0.55, 0.55, 0.60, 1)
-    love.graphics.printf("RANKING", L.x, rank_y, L.w, "center")
+    -- RANKING + linhas
+    fontm.set_bold(RANK_LABEL)
+    love.graphics.setColor(TEXT_LIGHT)
+    love.graphics.printf(i18n.t("post_match.ranking"), 0, L.rlbl_y, screen.W, "center")
 
-    fontm.set(15)
-    local row_x_pos = L.x + 32
-    local row_x_dot = L.x + 80
-    local row_x_label = L.x + 100
-    local row_x_status = L.x + L.w - 90
+    fontm.set_bold(RANK_FONT)
+    -- Layout do ranking centralizado: encontra o label mais largo pra alinhar
+    -- pos+dot+label num bloco e status à direita do bloco.
+    local block_w = 360
+    local block_x = (screen.W - block_w) / 2
     for i, e in ipairs(ranking) do
-        local y = rank_y + 22 + (i - 1) * ROW_H + 4
-        love.graphics.setColor(0.10, 0.10, 0.13, 1)
-        love.graphics.print(string.format("%dº", i), row_x_pos, y)
+        local y = L.rrow_y + (i - 1) * ROW_H
+        love.graphics.setColor(TEXT_LIGHT)
+        love.graphics.print(string.format("%dº", i), block_x, y + 4)
         love.graphics.setColor(e.color)
-        love.graphics.circle("fill", row_x_dot, y + 8, 8, 24)
-        love.graphics.setColor(0.10, 0.10, 0.13, 1)
-        love.graphics.print(e.label, row_x_label, y)
-        love.graphics.setColor(0.40, 0.40, 0.45, 1)
-        love.graphics.print(e.status, row_x_status, y)
+        love.graphics.circle("fill", block_x + 48, y + 12, 7, 24)
+        love.graphics.setColor(TEXT_LIGHT)
+        love.graphics.print(e.label, block_x + 64, y + 4)
+        love.graphics.setColor(TEXT_LIGHT)
+        local status_w = fontm.get_bold(RANK_FONT):getWidth(e.status)
+        love.graphics.print(e.status, block_x + block_w - status_w, y + 4)
     end
 
-    -- botão (texto varia por result)
-    love.graphics.setColor(0.18, 0.18, 0.20, 1)
-    love.graphics.rectangle("fill", L.btn_x, L.btn_y, L.btn_w, L.btn_h, 10, 10)
-    fontm.set(20)
-    love.graphics.setColor(1, 1, 1, 1)
-    local btn_text = (result == "victory") and "PRÓXIMA PARTIDA" or "VOLTAR AO MENU"
-    love.graphics.printf(btn_text, L.btn_x, L.btn_y + 16, L.btn_w, "center")
+    -- CTA: só texto, sem retângulo. Hit area expandida (cta_rect).
+    fontm.set_black(CTA_FONT)
+    love.graphics.setColor(CTA_COLOR)
+    local cta = (result == "victory")
+        and i18n.t("post_match.next_match")
+        or  i18n.t("post_match.back_menu")
+    love.graphics.printf(cta, 0, L.cta_y, screen.W, "center")
 end
 
 function M.mousepressed(x, y, b)
     if b ~= 1 then return end
-    local L = modal_layout()
-    if not point_in_rect(x, y, L.btn_x, L.btn_y, L.btn_w, L.btn_h) then return end
+    local cx, cy, cw, ch = cta_rect()
+    if not point_in_rect(x, y, cx, cy, cw, ch) then return end
     local scene = require("src.managers.scene")
     if result == "victory" then
         local pre_match = require("src.scenes.pre_match")
         current_world:prepare_next_match()
+        run.persist()
         scene.set(pre_match, { world = current_world })
     else
-        -- derrota: descarta o run atual; main_menu cria mundo novo no INICIAR.
-        current_world = nil
+        run.clear()
         local main_menu = require("src.scenes.main_menu")
         scene.set(main_menu)
     end

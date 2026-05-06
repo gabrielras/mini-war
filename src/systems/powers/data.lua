@@ -1,36 +1,40 @@
 -- Catálogo de powers. Cada entrada descreve dado puro: id, nome, descrição,
 -- forma de fundo e ícone (com cores). Efeitos vivem em src/powers/effects.lua.
+-- Cores unificadas: shape em #303236 (cinza escuro), ícone branco.
 
 local M = {}
+
+local POWER_BG = { 0x48 / 255, 0x47 / 255, 0x50 / 255 }
+local ICON_FG  = { 1, 1, 1 }
 
 M.list = {
     {
         id          = "queen",
         name        = "Rainha",
         desc        = "+3 tropas iniciais",
-        shape       = "rounded_square",
-        shape_color = { 0x73/255, 0xc8/255, 0x9e/255 },
+        shape       = "circle",
+        shape_color = POWER_BG,
         icon        = "chess_queen",
-        icon_color  = { 1, 1, 1 },
+        icon_color  = ICON_FG,
     },
     {
         id          = "target",
         name        = "Tiro ao Alvo",
         desc        = "+0.1 px/s na velocidade das tropas",
         shape       = "rotated_square",
-        shape_color = { 0x93/255, 0x4e/255, 0xd8/255 },
+        shape_color = POWER_BG,
         icon        = "target_arrow",
-        icon_color  = { 0xff/255, 0xfd/255, 0xfe/255 },
-        icon_color2 = { 0x46/255, 0x0f/255, 0x65/255 },
+        icon_color  = ICON_FG,
+        icon_color2 = ICON_FG,
     },
     {
         id          = "fire",
         name        = "Fogo",
         desc        = "+3 no cap máximo de tropas",
-        shape       = "decagon_pointed",
-        shape_color = { 0xff/255, 0xf2/255, 0xce/255 },
+        shape       = "circle",
+        shape_color = POWER_BG,
         icon        = "flame",
-        icon_color  = { 0x7a/255, 0x00/255, 0x00/255 },
+        icon_color  = ICON_FG,
     },
 }
 

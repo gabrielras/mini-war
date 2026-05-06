@@ -1,6 +1,19 @@
 -- Estado central da partida.
 -- Cria tiles jogáveis + decor (resto do continente), gerencia batches,
 -- detecta vitória/derrota.
+--
+-- Contrato de estado:
+--   self.state ∈ {"pre_match" | "playing" | "victory" | "defeat"}
+--     é o ciclo de vida INTERNO do mundo e governa update/lógica.
+--   * "pre_match"  : prepare_next_match terminou; partida não rolou ainda.
+--   * "playing"    : new_match foi chamado; update + IA correm; combate ocorre.
+--   * "victory"/"defeat" : terminou; post_match decide o caminho.
+--
+-- A UI das cenas (pre_match, shop, match, post_match) NÃO deve ramificar em
+-- self.state pra decidir o que desenhar — quem desenha é a cena ativa, e ela
+-- já sabe o seu próprio contexto. O único ponto que reage a self.state é
+-- match.enter: "pre_match" → new_match (inicia); "playing" → retoma sem mexer
+-- (preserva tropas/tempo/batches do estado anterior).
 
 local map           = require("src.data.map_loader")
 local Tile       = require("src.entities.tile")
@@ -126,8 +139,12 @@ end
 -- Sorteia região / nº países / nº IAs / cores das IAs E constrói o mapa
 -- (countries + scenery + owners). Estado fica "pre_match" — mapa fica visível
 -- atrás do card de briefing, e a partida só começa de fato em new_match().
-function World:prepare_next_match(region)
-    self.seed = os.time() + math.floor((love.timer.getTime() * 1e6) % 1e6)
+function World:prepare_next_match(region, seed_override)
+    if seed_override then
+        self.seed = seed_override
+    else
+        self.seed = os.time() + math.floor((love.timer.getTime() * 1e6) % 1e6)
+    end
     math.randomseed(self.seed)
 
     local next_match = (self.match_number or 0) + 1
@@ -402,7 +419,13 @@ function World:update(dt)
             self._owners_alive[owner] = nil
         end
     end
-    if player_count == 0 then
+    if self.menu_mode then
+        -- Background do menu: sem player. Termina quando só sobra 1 owner
+        -- não-neutral (ou nenhum), pra main_menu reciclar a partida.
+        local n_owners = 0
+        for _ in pairs(current_owners) do n_owners = n_owners + 1 end
+        if n_owners <= 1 then self.state = "victory" end
+    elseif player_count == 0 then
         self.state = "defeat"
     elseif enemy_count == 0 then
         self.state = "victory"
